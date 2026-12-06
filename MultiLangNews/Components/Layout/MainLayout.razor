@@ -72,6 +72,15 @@
                         @EditorialLabels.GetCategoryLabel(currentLang, cat)
                     </a>
                 }
+                <a href="/@currentLang/search" class="cat-link">
+                    @(currentLang switch
+                    {
+                        "fa" => "🔍 جستجو",
+                        "fa-latn" => "🔍 Jostoju",
+                        _ => "🔍 Search"
+                    })
+                </a>
+
             </nav>
         </div>
     </header>
@@ -83,6 +92,9 @@
     <footer class="site-footer">
         <div class="container footer-inner">
             <p>© @DateTime.UtcNow.Year MultiLang AI News — English • فارسی • Pârsi (UniPers)</p>
+            <a href="/@currentLang/status" class="footer-status-link">
+                @(currentLang switch { "fa" => "وضعیت سامانه", "fa-latn" => "Vaz'iyat-e Sâmâne", _ => "System Status" })
+            </a>
         </div>
     </footer>
 </div>

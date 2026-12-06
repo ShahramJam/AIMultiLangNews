@@ -21,6 +21,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Folder Include="Features\CategoryPagination\" />
+    <Folder Include="Features\HealthDashboard\" />
+    <Folder Include="Features\RssOutput\" />
+    <Folder Include="Features\SeoSitemap\" />
+    <Folder Include="Features\ReadingEnhancements\" />
+    <Folder Include="Features\RelatedArticles\" />
     <Folder Include="Features\Search\" />
   </ItemGroup>
 

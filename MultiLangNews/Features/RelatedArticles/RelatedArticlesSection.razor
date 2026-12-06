@@ -1,0 +1,75 @@
+@using System
+@using System.Collections.Generic
+@using System.Threading.Tasks
+@using MultiLangNews.Common.Localization
+@using MultiLangNews.Common.Models
+@inject RelatedArticlesService RelatedService
+
+@if (_related.Count > 0)
+{
+    <section class="related-section" aria-label="@SectionHeading">
+        <div class="related-header">
+            <h2>@SectionHeading</h2>
+            <a href="/@Lang/@Category" class="see-all">@SeeAllLabel</a>
+        </div>
+
+        <div class="related-grid">
+            @foreach (var item in _related)
+            {
+                var ed = item.GetEditionOrFallback(Lang);
+                <article class="related-card">
+                    <a href="/@Lang/@item.Category/@ed.Slug" class="card-link">
+                        @if (!string.IsNullOrWhiteSpace(item.ImageUrl))
+                        {
+                            <div class="aspect-16-9">
+                                <img src="@item.ImageUrl" alt="@ed.Title" loading="lazy" />
+                            </div>
+                        }
+                        <h3 class="related-title">@ed.Title</h3>
+                        <span class="meta-time">@EditorialLabels.FormatRelativeTime(Lang, item.PublishedAt)</span>
+                    </a>
+                </article>
+            }
+        </div>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Lang { get; set; } = "en";
+    [Parameter, EditorRequired] public string Category { get; set; } = "world";
+    [Parameter, EditorRequired] public string CurrentArticleId { get; set; } = string.Empty;
+
+    private IReadOnlyList<NewsArticle> _related = Array.Empty<NewsArticle>();
+
+    private string SectionHeading
+    {
+        get
+        {
+            var catLabel = EditorialLabels.GetCategoryLabel(Lang, Category);
+            return Lang switch
+            {
+                "fa" => $"بیشتر در بخش {catLabel}",
+                "fa-latn" => $"Bištar dar baxš-e {catLabel}",
+                _ => $"More in {catLabel}"
+            };
+        }
+    }
+
+    private string SeeAllLabel => Lang switch
+    {
+        "fa" => "مشاهده همه",
+        "fa-latn" => "Mošâhede-ye hame",
+        _ => "See all"
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Category) || string.IsNullOrWhiteSpace(CurrentArticleId))
+        {
+            _related = Array.Empty<NewsArticle>();
+            return;
+        }
+
+        _related = await RelatedService.GetRelatedAsync(Category, CurrentArticleId, count: 3);
+    }
+}

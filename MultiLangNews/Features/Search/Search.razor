@@ -1,0 +1,151 @@
+@page "/{lang}/search"
+@using System
+@using System.Collections.Generic
+@using System.Linq
+@using System.Threading.Tasks
+@using Microsoft.AspNetCore.Components
+@using MultiLangNews.Common.Localization
+@using MultiLangNews.Common.Models
+@using MultiLangNews.Features.Search
+@inject SearchService SearchSvc
+
+<PageTitle>@PageTitleText</PageTitle>
+
+<section class="search-page">
+    <div class="search-header">
+        <h1>@HeadingText</h1>
+
+        <form method="get" action="/@Lang/search" class="search-form">
+            <input type="search"
+                   name="q"
+                   value="@Query"
+                   placeholder="@PlaceholderText"
+                   class="search-input"
+                   aria-label="@HeadingText" />
+
+            <select name="cat" class="search-select" aria-label="Category filter">
+                <option value="">@AllCategoriesText</option>
+                @foreach (var cat in EditorialLabels.Categories)
+                {
+                    if (string.Equals(Category, cat, StringComparison.OrdinalIgnoreCase))
+                    {
+                        <option value="@cat" selected>@EditorialLabels.GetCategoryLabel(Lang, cat)</option>
+                    }
+                    else
+                    {
+                        <option value="@cat">@EditorialLabels.GetCategoryLabel(Lang, cat)</option>
+                    }
+                }
+            </select>
+
+            <button type="submit" class="search-submit">@SearchButtonText</button>
+        </form>
+    </div>
+
+    @if (_hasSearched)
+    {
+        <p class="search-count">@ResultCountText</p>
+
+        @if (_results.Count > 0)
+        {
+            <div class="search-results">
+                @foreach (var article in _results)
+                {
+                    var ed = article.GetEditionOrFallback(Lang);
+                    <article class="search-result-card">
+                        <a href="/@Lang/@article.Category/@ed.Slug" class="search-result-link">
+                            @if (!string.IsNullOrWhiteSpace(article.ImageUrl))
+                            {
+                                <div class="search-thumb">
+                                    <img src="@article.ImageUrl" alt="@ed.Title" loading="lazy" />
+                                </div>
+                            }
+                            <div class="search-result-body">
+                                <span class="meta-cat">@EditorialLabels.GetCategoryLabel(Lang, article.Category)</span>
+                                <h2>@ed.Title</h2>
+                                <p>@ed.Summary</p>
+                                <div class="meta-row" style="margin-top: 0.45rem;">
+                                    <span class="meta-time">@EditorialLabels.FormatRelativeTime(Lang, article.PublishedAt)</span>
+                                    @if (!string.IsNullOrWhiteSpace(article.SourceName))
+                                    {
+                                        <span class="meta-sep">•</span>
+                                        <span>@article.SourceName</span>
+                                    }
+                                </div>
+                            </div>
+                        </a>
+                    </article>
+                }
+            </div>
+        }
+    }
+</section>
+
+@code {
+    [Parameter] public string Lang { get; set; } = "en";
+
+    [SupplyParameterFromQuery(Name = "q")]
+    public string? Query { get; set; }
+
+    [SupplyParameterFromQuery(Name = "cat")]
+    public string? Category { get; set; }
+
+    private IReadOnlyList<NewsArticle> _results = Array.Empty<NewsArticle>();
+    private bool _hasSearched;
+
+    private string HeadingText => Lang switch
+    {
+        "fa" => "جستجو در اخبار",
+        "fa-latn" => "Jostoju dar axbâr",
+        _ => "Search News"
+    };
+
+    private string PlaceholderText => Lang switch
+    {
+        "fa" => "عبارت مورد نظر را وارد کنید...",
+        "fa-latn" => "Ebârat-e mored-e nazar râ vâred konid...",
+        _ => "Search headlines and summaries..."
+    };
+
+    private string AllCategoriesText => Lang switch
+    {
+        "fa" => "همه بخش‌ها",
+        "fa-latn" => "Hame-ye baxšhâ",
+        _ => "All categories"
+    };
+
+    private string SearchButtonText => Lang switch
+    {
+        "fa" => "جستجو",
+        "fa-latn" => "Jostoju",
+        _ => "Search"
+    };
+
+    private string PageTitleText => string.IsNullOrWhiteSpace(Query)
+        ? $"{HeadingText} — News"
+        : $"{Query} — {HeadingText}";
+
+    private string ResultCountText => Lang switch
+    {
+        "fa" => $"{_results.Count} نتیجه یافت شد",
+        "fa-latn" => $"{_results.Count} natije yâft šod",
+        _ => $"{_results.Count} result(s) found"
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var normalized = Lang.ToLowerInvariant();
+        Lang = normalized is "en" or "fa" or "fa-latn" ? normalized : "en";
+
+        if (!string.IsNullOrWhiteSpace(Query) || !string.IsNullOrWhiteSpace(Category))
+        {
+            _hasSearched = true;
+            _results = await SearchSvc.SearchAsync(Lang, Query, Category);
+        }
+        else
+        {
+            _hasSearched = false;
+            _results = Array.Empty<NewsArticle>();
+        }
+    }
+}

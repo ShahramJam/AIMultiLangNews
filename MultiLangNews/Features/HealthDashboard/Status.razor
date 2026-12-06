@@ -1,0 +1,136 @@
+@page "/{lang}/status"
+@using System.Threading.Tasks
+@using Microsoft.AspNetCore.Components
+@using MultiLangNews.Common.Localization
+@inject HealthDashboardService HealthService
+
+<PageTitle>@PageTitleText</PageTitle>
+
+<section class="status-page">
+    <div class="status-header">
+        <h1>@HeadingText</h1>
+        <p class="status-subtitle">@SubtitleText</p>
+    </div>
+
+    @if (_snapshot is not null)
+    {
+        <div class="status-kpi-grid">
+            <div class="status-kpi-card">
+                <span class="kpi-label">@StorageLabel</span>
+                <strong class="kpi-value @(_snapshot.IsHealthy ? "ok" : "err")">
+                    @(_snapshot.IsHealthy ? "● " : "▲ ") @_snapshot.StorageMode
+                </strong>
+                <span class="kpi-meta">@($"{_snapshot.QueryLatencyMs} ms")</span>
+            </div>
+
+            <div class="status-kpi-card">
+                <span class="kpi-label">@TotalArticlesLabel</span>
+                <strong class="kpi-value">@_snapshot.TotalArticles</strong>
+                <span class="kpi-meta">
+                    @(_snapshot.LatestArticlePublishedAt.HasValue
+                        ? EditorialLabels.FormatRelativeTime(Lang, _snapshot.LatestArticlePublishedAt.Value)
+                        : NoArticlesYetText)
+                </span>
+            </div>
+
+            <div class="status-kpi-card">
+                <span class="kpi-label">@AiEngineLabel</span>
+                <strong class="kpi-value @(_snapshot.IsGeminiConfigured ? "ok" : "err")">
+                    @_snapshot.GeminiModel
+                </strong>
+                <span class="kpi-meta">
+                    @($"{_snapshot.ConfiguredFeedCount} RSS • {_snapshot.SyncIntervalMinutes}m")
+                </span>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_snapshot.ErrorMessage))
+        {
+            <div class="status-error-box">
+                <strong>Error:</strong> @_snapshot.ErrorMessage
+            </div>
+        }
+
+        <div class="status-section">
+            <h2>@BreakdownHeading</h2>
+            <div class="status-cat-grid">
+                @foreach (var item in _snapshot.CategoryCounts)
+                {
+                    <a href="/@Lang/@item.Category" class="status-cat-card">
+                        <span class="status-cat-name">@EditorialLabels.GetCategoryLabel(Lang, item.Category)</span>
+                        <span class="status-cat-badge">@item.Count</span>
+                    </a>
+                }
+            </div>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter] public string Lang { get; set; } = "en";
+
+    private SystemHealthSnapshot? _snapshot;
+
+    private string PageTitleText => Lang switch
+    {
+        "fa" => "وضعیت سامانه — اخبار",
+        "fa-latn" => "Vaz'iyat-e Sâmâne — Axbâr",
+        _ => "System Status — News"
+    };
+
+    private string HeadingText => Lang switch
+    {
+        "fa" => "وضعیت سامانه و پایش محتوا",
+        "fa-latn" => "Vaz'iyat-e Sâmâne va Pâyeš-e Mohtavâ",
+        _ => "System Status & Content Health"
+    };
+
+    private string SubtitleText => Lang switch
+    {
+        "fa" => "نمای لحظه‌ای پایگاه داده، موتور هوش مصنوعی و تعداد خبرهای هر بخش",
+        "fa-latn" => "Namâ-ye lahzeyi-ye pâygâh-e dâde, motor-e huš-e masnu'i va te'dâd-e xabarhâ",
+        _ => "Live overview of database connectivity, AI ingestion pipeline, and article distribution"
+    };
+
+    private string StorageLabel => Lang switch
+    {
+        "fa" => "پایگاه داده",
+        "fa-latn" => "Pâygâh-e Dâde",
+        _ => "Database Storage"
+    };
+
+    private string TotalArticlesLabel => Lang switch
+    {
+        "fa" => "مجموع خبرهای فعال",
+        "fa-latn" => "Majmu'-e Xabarhâ",
+        _ => "Active Articles"
+    };
+
+    private string AiEngineLabel => Lang switch
+    {
+        "fa" => "موتور هوش مصنوعی",
+        "fa-latn" => "Motor-e Huš-e Masnu'i",
+        _ => "AI Ingestion Engine"
+    };
+
+    private string BreakdownHeading => Lang switch
+    {
+        "fa" => "توزیع خبرها بر اساس بخش",
+        "fa-latn" => "Towzi'-e Xabarhâ bar Asâs-e Baxš",
+        _ => "Articles by Category"
+    };
+
+    private string NoArticlesYetText => Lang switch
+    {
+        "fa" => "هنوز خبری ثبت نشده",
+        "fa-latn" => "Hanuz xabari sabt našode",
+        _ => "No articles yet"
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var normalized = Lang.ToLowerInvariant();
+        Lang = normalized is "en" or "fa" or "fa-latn" ? normalized : "en";
+        _snapshot = await HealthService.GetSnapshotAsync();
+    }
+}

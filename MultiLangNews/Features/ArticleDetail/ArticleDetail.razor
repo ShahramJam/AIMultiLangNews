@@ -5,6 +5,8 @@
 @using MultiLangNews.Common.Data
 @using MultiLangNews.Common.Models
 @using MultiLangNews.Common.Localization
+@using MultiLangNews.Features.RelatedArticles
+@using MultiLangNews.Features.ReadingEnhancements
 @inject INewsRepository Repo
 @inject NavigationManager Nav
 
@@ -78,6 +80,9 @@ else
                 <time datetime="@_article.PublishedAt.ToString("O")">
                     @EditorialLabels.FormatRelativeTime(Lang, _article.PublishedAt)
                 </time>
+                <span class="meta-sep">•</span>
+                <span>@ReadingTimeHelper.FormatReadingTime(Lang, _edition.BodyMarkdown)</span>
+
                 @if (!string.IsNullOrWhiteSpace(_article.SourceName))
                 {
                     <span class="meta-sep">•</span>
@@ -122,7 +127,12 @@ else
         <div class="article-body">
             @((MarkupString)_renderedBodyHtml)
         </div>
+        <ArticleShareBar Lang="@Lang"
+                         Title="@_edition.Title"
+                         CanonicalUrl="@CanonicalUrl" />
+
     </article>
+    <RelatedArticlesSection Lang="@Lang" Category="@_article.Category" CurrentArticleId="@_article.Id" />
 }
 
 @code {

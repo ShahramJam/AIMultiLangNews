@@ -5,6 +5,7 @@
 @using MultiLangNews.Common.Data
 @using MultiLangNews.Common.Models
 @using MultiLangNews.Common.Localization
+@using MultiLangNews.Features.CategoryPagination
 @inject INewsRepository Repo
 
 <PageTitle>@PageTitleText</PageTitle>
@@ -146,12 +147,17 @@ else
             }
         }
     }
+    else
+    {
+        <CategoryArchiveSection Lang="@Lang" Category="@Category" ContinuationToken="@ContinuationToken" />
+    }
+
 }
 
 @code {
     [Parameter] public string Lang { get; set; } = "en";
     [Parameter] public string? Category { get; set; }
-
+    [SupplyParameterFromQuery(Name = "token")] public string? ContinuationToken { get; set; }
     private IReadOnlyList<NewsArticle> _articles = [];
 
     private string PageTitleText => string.IsNullOrWhiteSpace(Category)

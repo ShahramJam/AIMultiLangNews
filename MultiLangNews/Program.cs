@@ -9,6 +9,12 @@ using Microsoft.Extensions.Hosting;
 using MultiLangNews.Common.Data;
 using MultiLangNews.Components;
 using MultiLangNews.Features.AiIngestion;
+using MultiLangNews.Features.CategoryPagination;
+using MultiLangNews.Features.HealthDashboard;
+using MultiLangNews.Features.RelatedArticles;
+using MultiLangNews.Features.RssOutput;
+using MultiLangNews.Features.Search;
+using MultiLangNews.Features.SeoSitemap;
 using System;
 using System.Globalization;
 using System.Net.Http;
@@ -92,9 +98,12 @@ namespace MultiLangNews
             builder.Services.AddOutputCache(options =>
             {
                 options.AddBasePolicy(policy => policy.Expire(TimeSpan.FromMinutes(5)));
+
                 options.AddPolicy("NewsEdition", policy => policy
-                    .Expire(TimeSpan.FromMinutes(10))
-                    .SetVaryByRouteValue(["lang", "category", "slug"]));
+                .Expire(TimeSpan.FromMinutes(10))
+                .SetVaryByRouteValue(["lang", "category", "slug"])
+                .SetVaryByQuery(["token"]).Tag("news-all"));
+
             });
 
             // 5.HttpClients & Automated Google Gemini News Worker
@@ -111,6 +120,11 @@ namespace MultiLangNews
 
             builder.Services.AddSingleton<GeminiNewsWorker>();
             builder.Services.AddHostedService(sp => sp.GetRequiredService<GeminiNewsWorker>());
+
+            builder.Services.AddScoped<SearchService>();
+            builder.Services.AddScoped<RelatedArticlesService>();
+            builder.Services.AddScoped<CategoryPaginationService>();
+            builder.Services.AddScoped<HealthDashboardService>();
 
 
             var app = builder.Build();
@@ -139,6 +153,8 @@ namespace MultiLangNews
             app.MapGet("/", () => Results.Redirect("/en"));
 
             app.MapRazorComponents<App>().AddInteractiveServerRenderMode().WithStaticAssets();
+            app.MapSeoSitemapEndpoints();
+            app.MapRssOutputEndpoints();
 
             app.Run();
         }

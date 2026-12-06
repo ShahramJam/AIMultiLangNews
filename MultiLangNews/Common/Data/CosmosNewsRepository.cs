@@ -1,42 +1,39 @@
-﻿using Microsoft.Azure.Cosmos;
+using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Configuration;
 using MultiLangNews.Common.Models;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace MultiLangNews.Common.Data;
 
-public sealed class CosmosNewsRepository : INewsRepository
+public sealed class CosmosNewsRepository(CosmosClient client, IConfiguration config) : INewsRepository
 {
-    private readonly CosmosClient _client;
-    private readonly string _databaseName;
-    private readonly string _containerName;
+    private readonly string _databaseName = config["CosmosDb:DatabaseName"] ?? "NewsDb";
+    private readonly string _containerName = config["CosmosDb:ContainerName"] ?? "Articles";
     private Container? _container;
-
-    public CosmosNewsRepository(CosmosClient client, IConfiguration config)
-    {
-        _client = client;
-        _databaseName = config["CosmosDb:DatabaseName"] ?? "NewsDb";
-        _containerName = config["CosmosDb:ContainerName"] ?? "Articles";
-    }
 
     private Container Container => _container
         ?? throw new InvalidOperationException("Cosmos DB container has not been initialized.");
 
-    public async Task InitializeAsync()
+    public async Task InitializeAsync(CancellationToken ct = default)
     {
-        var dbResponse = await _client.CreateDatabaseIfNotExistsAsync(
+        var dbResponse = await client.CreateDatabaseIfNotExistsAsync(
             _databaseName,
-            ThroughputProperties.CreateManualThroughput(1000));
+            ThroughputProperties.CreateManualThroughput(1000),
+            cancellationToken: ct);
 
         var containerProperties = new ContainerProperties(_containerName, "/category");
-        var containerResponse = await dbResponse.Database.CreateContainerIfNotExistsAsync(containerProperties);
+        var containerResponse = await dbResponse.Database.CreateContainerIfNotExistsAsync(
+            containerProperties,
+            cancellationToken: ct);
+
         _container = containerResponse.Container;
     }
 
-    public async Task<bool> ExistsBySourceHashAsync(string sourceUrlHash)
+    public async Task<bool> ExistsBySourceHashAsync(string sourceUrlHash, CancellationToken ct = default)
     {
         var query = new QueryDefinition("SELECT VALUE COUNT(1) FROM c WHERE c.sourceUrlHash = @hash")
             .WithParameter("@hash", sourceUrlHash);
@@ -44,18 +41,18 @@ public sealed class CosmosNewsRepository : INewsRepository
         using var iterator = Container.GetItemQueryIterator<int>(query);
         if (iterator.HasMoreResults)
         {
-            var response = await iterator.ReadNextAsync();
+            var response = await iterator.ReadNextAsync(ct);
             return response.FirstOrDefault() > 0;
         }
         return false;
     }
 
-    public async Task UpsertArticleAsync(NewsArticle article)
+    public async Task UpsertArticleAsync(NewsArticle article, CancellationToken ct = default)
     {
-        await Container.UpsertItemAsync(article, new PartitionKey(article.Category));
+        await Container.UpsertItemAsync(article, new PartitionKey(article.Category), cancellationToken: ct);
     }
 
-    public async Task<IReadOnlyList<NewsArticle>> GetLatestAsync(string? category = null, int limit = 20)
+    public async Task<IReadOnlyList<NewsArticle>> GetLatestAsync(string? category = null, int limit = 20, CancellationToken ct = default)
     {
         var sql = string.IsNullOrWhiteSpace(category)
             ? "SELECT TOP @limit * FROM c ORDER BY c.publishedAt DESC"
@@ -75,13 +72,13 @@ public sealed class CosmosNewsRepository : INewsRepository
         using var iterator = Container.GetItemQueryIterator<NewsArticle>(query, requestOptions: requestOptions);
         while (iterator.HasMoreResults)
         {
-            var page = await iterator.ReadNextAsync();
+            var page = await iterator.ReadNextAsync(ct);
             results.AddRange(page);
         }
         return results;
     }
 
-    public async Task<NewsArticle?> GetBySlugAsync(string category, string lang, string slug)
+    public async Task<NewsArticle?> GetBySlugAsync(string category, string lang, string slug, CancellationToken ct = default)
     {
         var normalized = lang.ToLowerInvariant();
         var safeLang = normalized is "en" or "fa" or "fa-latn" ? normalized : "en";
@@ -100,7 +97,7 @@ public sealed class CosmosNewsRepository : INewsRepository
         using var iterator = Container.GetItemQueryIterator<NewsArticle>(query, requestOptions: options);
         if (iterator.HasMoreResults)
         {
-            var page = await iterator.ReadNextAsync();
+            var page = await iterator.ReadNextAsync(ct);
             return page.FirstOrDefault();
         }
         return null;

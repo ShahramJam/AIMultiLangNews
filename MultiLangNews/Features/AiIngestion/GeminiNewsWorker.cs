@@ -24,13 +24,13 @@ using System.Xml.Linq;
 
 namespace MultiLangNews.Features.AiIngestion;
 
-public sealed partial class GeminiNewsWorker : BackgroundService
+public sealed partial class GeminiNewsWorker(
+    IHttpClientFactory httpFactory,
+    INewsRepository repo,
+    IOutputCacheStore cacheStore,
+    IConfiguration config,
+    ILogger<GeminiNewsWorker> logger) : BackgroundService
 {
-    private readonly IHttpClientFactory _httpFactory;
-    private readonly INewsRepository _repo;
-    private readonly IOutputCacheStore _cacheStore;
-    private readonly IConfiguration _config;
-    private readonly ILogger<GeminiNewsWorker> _logger;
     private readonly SemaphoreSlim _syncLock = new(1, 1);
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -47,26 +47,11 @@ public sealed partial class GeminiNewsWorker : BackgroundService
         "sammanfattning:"
     ];
 
-    public GeminiNewsWorker(
-        IHttpClientFactory httpFactory,
-        INewsRepository repo,
-        IOutputCacheStore cacheStore,
-        IConfiguration config,
-        ILogger<GeminiNewsWorker> logger)
-    {
-        _httpFactory = httpFactory;
-        _repo = repo;
-        _cacheStore = cacheStore;
-        _config = config;
-        _logger = logger;
-    }
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Wait 5 seconds so Kestrel & NewsSeeder finish initializing first
         await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
 
-        var intervalMinutes = _config.GetValue("Gemini:IntervalMinutes", 30);
+        var intervalMinutes = config.GetValue("Gemini:IntervalMinutes", 30);
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(intervalMinutes));
 
         do
@@ -80,7 +65,7 @@ public sealed partial class GeminiNewsWorker : BackgroundService
     {
         if (!await _syncLock.WaitAsync(0, ct))
         {
-            _logger.LogInformation("AI sync is already in progress. Skipping duplicate trigger.");
+            logger.LogInformation("AI sync is already in progress. Skipping duplicate trigger.");
             return 0;
         }
 
@@ -90,7 +75,7 @@ public sealed partial class GeminiNewsWorker : BackgroundService
 
             if (added > 0)
             {
-                await _cacheStore.EvictByTagAsync("news-all", ct);
+                await cacheStore.EvictByTagAsync("news-all", ct);
             }
 
             return added;
@@ -103,18 +88,18 @@ public sealed partial class GeminiNewsWorker : BackgroundService
 
     private async Task<int> RunIngestionCycleAsync(CancellationToken ct)
     {
-        var apiKey = _config["Gemini:ApiKey"];
+        var apiKey = config["Gemini:ApiKey"];
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            _logger.LogWarning("Gemini:ApiKey is not configured. Skipping AI news ingestion cycle.");
+            logger.LogWarning("Gemini:ApiKey is not configured. Skipping AI news ingestion cycle.");
             return 0;
         }
 
-        var feeds = _config.GetSection("NewsFeeds").Get<List<FeedSource>>() ?? [];
-        var maxArticles = _config.GetValue("Gemini:MaxNewArticlesPerCycle", 6);
+        var feeds = config.GetSection("NewsFeeds").Get<List<FeedSource>>() ?? [];
+        var maxArticles = config.GetValue("Gemini:MaxNewArticlesPerCycle", 6);
         var createdCount = 0;
 
-        _logger.LogInformation("Starting round-robin AI news ingestion across {Count} feeds...", feeds.Count);
+        logger.LogInformation("Starting round-robin AI news ingestion across {Count} feeds...", feeds.Count);
 
         var feedQueues = new List<(FeedSource Feed, Queue<SyndicationItem> Items)>();
         foreach (var feed in feeds)
@@ -127,7 +112,7 @@ public sealed partial class GeminiNewsWorker : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error fetching feed {Source} ({Url})", feed.SourceName, feed.Url);
+                logger.LogError(ex, "Error fetching feed {Source} ({Url})", feed.SourceName, feed.Url);
             }
         }
 
@@ -150,7 +135,7 @@ public sealed partial class GeminiNewsWorker : BackgroundService
                         continue;
 
                     var hash = ComputeSha256(link);
-                    if (await _repo.ExistsBySourceHashAsync(hash))
+                    if (await repo.ExistsBySourceHashAsync(hash, ct))
                         continue;
 
                     var rawSummary = StripHtml(item.Summary?.Text ?? string.Empty);
@@ -176,14 +161,14 @@ public sealed partial class GeminiNewsWorker : BackgroundService
                         {
                             ["en"] = localized.En with { Slug = EnsureSafeSlug(localized.En.Slug, localized.En.Title) },
                             ["fa"] = localized.Fa with { Slug = EnsureSafeSlug(localized.Fa.Slug, localized.Fa.Title) },
-                            ["fa-latn"] = localized.FaLatn with { Slug = EnsureAsciiSlug(localized.FaLatn.Slug, localized.FaLatn.Title) }
+                            ["fa-latn"] = localized.FaLatn with { Slug = EnsureSafeAsciiSlug(localized.FaLatn.Slug, localized.En.Slug) }
                         }
                     };
 
-                    await _repo.UpsertArticleAsync(article);
+                    await repo.UpsertArticleAsync(article, ct);
                     createdCount++;
 
-                    _logger.LogInformation(
+                    logger.LogInformation(
                         "Published [{Category}] story ({ImageStatus}): {Title}",
                         article.Category,
                         string.IsNullOrWhiteSpace(imageUrl) ? "no image" : "with image",
@@ -195,20 +180,20 @@ public sealed partial class GeminiNewsWorker : BackgroundService
             }
         }
 
-        _logger.LogInformation("AI ingestion cycle complete. Added {Count} new multi-language articles.", createdCount);
+        logger.LogInformation("AI ingestion cycle complete. Added {Count} new multi-language articles.", createdCount);
         return createdCount;
     }
 
     private async Task<List<SyndicationItem>> FetchRssItemsAsync(string feedUrl, CancellationToken ct)
     {
-        var client = _httpFactory.CreateClient("RssClient");
+        var client = httpFactory.CreateClient("RssClient");
         using var response = await client.GetAsync(feedUrl, ct);
         response.EnsureSuccessStatusCode();
 
         var mediaType = response.Content.Headers.ContentType?.MediaType;
         if (mediaType is not null && mediaType.Contains("html", StringComparison.OrdinalIgnoreCase))
         {
-            _logger.LogWarning("Feed URL {Url} returned HTML instead of RSS XML.", feedUrl);
+            logger.LogWarning("Feed URL {Url} returned HTML instead of RSS XML.", feedUrl);
             return [];
         }
 
@@ -228,11 +213,11 @@ public sealed partial class GeminiNewsWorker : BackgroundService
     {
         var rssImage = ExtractImageFromRssXml(item);
         if (!string.IsNullOrWhiteSpace(rssImage))
-            return UpgradeImageResolution(rssImage);
+            return UpgradeBbcImageResolution(rssImage);
 
         try
         {
-            var client = _httpFactory.CreateClient("RssClient");
+            var client = httpFactory.CreateClient("RssClient");
             using var response = await client.GetAsync(articleUrl, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!response.IsSuccessStatusCode)
                 return null;
@@ -254,25 +239,16 @@ public sealed partial class GeminiNewsWorker : BackgroundService
                 if (Uri.TryCreate(rawUrl, UriKind.Absolute, out var validUri) &&
                     (validUri.Scheme == Uri.UriSchemeHttp || validUri.Scheme == Uri.UriSchemeHttps))
                 {
-                    return UpgradeImageResolution(validUri.ToString());
+                    return UpgradeBbcImageResolution(validUri.ToString());
                 }
             }
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Could not extract og:image from {Url}", articleUrl);
+            logger.LogDebug(ex, "Could not extract og:image from {Url}", articleUrl);
         }
 
         return null;
-    }
-
-    private static string UpgradeImageResolution(string imageUrl)
-    {
-        if (imageUrl.Contains("ichef.bbci.co.uk/ace/standard/240/", StringComparison.OrdinalIgnoreCase))
-        {
-            return imageUrl.Replace("/ace/standard/240/", "/ace/standard/976/", StringComparison.OrdinalIgnoreCase);
-        }
-        return imageUrl;
     }
 
     private static string? ExtractImageFromRssXml(SyndicationItem item)
@@ -298,6 +274,11 @@ public sealed partial class GeminiNewsWorker : BackgroundService
         return null;
     }
 
+    private static string UpgradeBbcImageResolution(string url) =>
+        url.Contains("ichef.bbci.co.uk", StringComparison.OrdinalIgnoreCase)
+            ? url.Replace("/standard/240/", "/standard/976/", StringComparison.OrdinalIgnoreCase)
+            : url;
+
     private async Task<GeminiMultiLangPayload?> GenerateMultiLanguageArticleAsync(
         string apiKey,
         string category,
@@ -306,30 +287,25 @@ public sealed partial class GeminiNewsWorker : BackgroundService
         string rawSummary,
         CancellationToken ct)
     {
-        var primaryModel = _config["Gemini:Model"] ?? "gemini-2.5-flash";
-        var fallbackModel = _config["Gemini:FallbackModel"] ?? "gemini-2.5-flash-lite";
+        var primaryModel = config["Gemini:Model"] ?? "gemini-2.5-flash";
+        var fallbackModel = config["Gemini:FallbackModel"] ?? "gemini-2.5-flash-lite";
 
-        var modelsToTry = new List<string> { primaryModel };
-        if (!string.IsNullOrWhiteSpace(fallbackModel) &&
-            !fallbackModel.Equals(primaryModel, StringComparison.OrdinalIgnoreCase))
-        {
-            modelsToTry.Add(fallbackModel);
-        }
+        var modelsToTry = primaryModel.Equals(fallbackModel, StringComparison.OrdinalIgnoreCase)
+            ? new[] { primaryModel }
+            : new[] { primaryModel, fallbackModel };
 
         var prompt = $"""
             You are a senior international news editor for a neutral, factual public news organization.
             Rewrite the following news item into a clear, objective, well-structured journalistic article in THREE editions:
             1. English ("en")
-            2. Persian in Perso-Arabic script ("fa") — natural, formal journalistic Persian (Farsi)
-            3. Persian in UniPers Latin script ("fa_latn") — exact transliteration of the Persian ("fa") edition using the UniPers alphabet:
-               - Vowels: â (for آ / long a), a (short a / fathe), e (short e / kasre), o (short o / zamme), u (long u / او), i (long i / ای)
-               - Consonants: š (ش), ž (ژ), č (چ), ğ (غ and ق), x (خ), ' (ع / hamze), and standard Latin consonants (b, p, t, s, j, h, d, z, r, f, k, g, l, m, n, v, y)
+            2. Persian in Perso-Arabic script ("fa") — natural, formal journalistic Persian
+            3. Persian in UniPers Latin script ("fa-latn") — exact transliteration of the Persian edition using the UniPers alphabet (â for long a, a/e/o for short vowels, u/i for long vowels, š for ش, ž for ژ, č for چ, ğ for غ/ق, x for خ). For the "fa-latn" slug, use plain ASCII lowercase letters and hyphens only (no diacritics in URLs).
 
             Rules:
             - Do not invent facts beyond the provided source information.
             - Write 2 to 3 concise Markdown paragraphs for bodyMarkdown (you may use ## subheadings or bullet points if helpful).
             - Keep summary to 1–2 crisp sentences.
-            - Create a URL-friendly slug for each edition (words separated by hyphens). For "fa_latn", use plain ASCII lowercase letters a-z, digits 0-9, and hyphens only (no diacritics in the slug).
+            - Create a URL-friendly slug for each edition (lowercase words separated by hyphens, no spaces or punctuation).
 
             Category: {category}
             Source: {sourceName}
@@ -369,12 +345,13 @@ public sealed partial class GeminiNewsWorker : BackgroundService
                         fa = editionSchema,
                         fa_latn = editionSchema
                     },
+                    propertyOrdering = new[] { "en", "fa", "fa_latn" },
                     required = new[] { "en", "fa", "fa_latn" }
                 }
             }
         };
 
-        var client = _httpFactory.CreateClient("GeminiClient");
+        var client = httpFactory.CreateClient("GeminiClient");
 
         foreach (var model in modelsToTry)
         {
@@ -383,39 +360,30 @@ public sealed partial class GeminiNewsWorker : BackgroundService
 
             for (var attempt = 1; attempt <= 2; attempt++)
             {
-                try
+                using var response = await client.PostAsJsonAsync(endpoint, requestBody, ct);
+
+                if (response.IsSuccessStatusCode)
                 {
-                    using var response = await client.PostAsJsonAsync(endpoint, requestBody, ct);
+                    var geminiResponse = await response.Content.ReadFromJsonAsync<GeminiApiResponse>(JsonOpts, ct);
+                    var jsonText = geminiResponse?.Candidates?.FirstOrDefault()?.Content?.Parts?.FirstOrDefault()?.Text;
 
-                    if (response.IsSuccessStatusCode)
-                    {
-                        var geminiResponse = await response.Content.ReadFromJsonAsync<GeminiApiResponse>(JsonOpts, ct);
-                        var jsonText = geminiResponse?.Candidates?.FirstOrDefault()?.Content?.Parts?.FirstOrDefault()?.Text;
+                    if (string.IsNullOrWhiteSpace(jsonText))
+                        return null;
 
-                        if (string.IsNullOrWhiteSpace(jsonText))
-                            return null;
-
-                        return JsonSerializer.Deserialize<GeminiMultiLangPayload>(jsonText, JsonOpts);
-                    }
-
-                    var statusCode = (int)response.StatusCode;
-                    var errBody = await response.Content.ReadAsStringAsync(ct);
-
-                    if ((statusCode == 503 || statusCode == 429) && attempt == 1)
-                    {
-                        _logger.LogWarning("Gemini model {Model} returned {Status}. Retrying in 3 seconds...", model, response.StatusCode);
-                        await Task.Delay(TimeSpan.FromSeconds(3), ct);
-                        continue;
-                    }
-
-                    _logger.LogWarning("Gemini model {Model} failed with {Status}: {Error}", model, response.StatusCode, errBody);
-                    break;
+                    return JsonSerializer.Deserialize<GeminiMultiLangPayload>(jsonText, JsonOpts);
                 }
-                catch (Exception ex) when (attempt == 1 && !ct.IsCancellationRequested)
+
+                var statusCode = (int)response.StatusCode;
+                if (statusCode is 429 or 503 && attempt == 1)
                 {
-                    _logger.LogWarning(ex, "Transient error calling Gemini model {Model}. Retrying...", model);
-                    await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                    logger.LogWarning("Gemini model {Model} returned {Status}. Retrying in 3 seconds...", model, response.StatusCode);
+                    await Task.Delay(TimeSpan.FromSeconds(3), ct);
+                    continue;
                 }
+
+                var errBody = await response.Content.ReadAsStringAsync(ct);
+                logger.LogWarning("Gemini model {Model} failed with {Status}: {Error}", model, response.StatusCode, errBody);
+                break;
             }
         }
 
@@ -441,19 +409,11 @@ public sealed partial class GeminiNewsWorker : BackgroundService
         return cleaned.Trim('-');
     }
 
-    private static string EnsureAsciiSlug(string candidate, string fallbackTitle)
+    private static string EnsureSafeAsciiSlug(string candidate, string fallbackAscii)
     {
-        var raw = (string.IsNullOrWhiteSpace(candidate) ? fallbackTitle : candidate)
-            .Trim()
-            .ToLowerInvariant()
-            .Replace("â", "a")
-            .Replace("š", "sh")
-            .Replace("ž", "zh")
-            .Replace("č", "ch")
-            .Replace("ğ", "gh");
-
-        var cleaned = AsciiSlugCleanRegex().Replace(raw, "-");
-        return cleaned.Trim('-');
+        var raw = string.IsNullOrWhiteSpace(candidate) ? fallbackAscii : candidate;
+        var cleaned = AsciiSlugCleanRegex().Replace(raw.Trim().ToLowerInvariant(), "-").Trim('-');
+        return string.IsNullOrWhiteSpace(cleaned) ? fallbackAscii : cleaned;
     }
 
     [GeneratedRegex(@"<meta[^>]+(?:property|name)=[""']og:image[""'][^>]+content=[""']([^""']+)[""']", RegexOptions.IgnoreCase)]

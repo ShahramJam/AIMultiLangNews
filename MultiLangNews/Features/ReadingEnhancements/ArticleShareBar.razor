@@ -1,0 +1,74 @@
+@using System
+@using System.Net
+
+<aside class="share-bar" aria-label="Share this article">
+    <span class="share-label">@ShareHeading</span>
+
+    <button type="button"
+            class="share-btn copy-btn"
+            onclick="navigator.clipboard?.writeText('@JsSafeUrl'); this.textContent='@JsSafeCopiedLabel'; setTimeout(() => this.textContent='@JsSafeCopyLabel', 2000);">
+        @CopyLabel
+    </button>
+
+    <a href="@WhatsAppUrl"
+       target="_blank"
+       rel="noopener noreferrer"
+       class="share-btn">
+        WhatsApp
+    </a>
+
+    <a href="@TelegramUrl"
+       target="_blank"
+       rel="noopener noreferrer"
+       class="share-btn">
+        Telegram
+    </a>
+
+    <a href="@XUrl"
+       target="_blank"
+       rel="noopener noreferrer"
+       class="share-btn">
+        X
+    </a>
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public string Lang { get; set; } = "en";
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string CanonicalUrl { get; set; } = string.Empty;
+
+    private string NormalizedLang => Lang.ToLowerInvariant();
+
+    private string ShareHeading => NormalizedLang switch
+    {
+        "fa" => "اشتراک‌گذاری:",
+        "fa-latn" => "Ešterâk-gozâri:",
+        _ => "Share:"
+    };
+
+    private string CopyLabel => NormalizedLang switch
+    {
+        "fa" => "کپی لینک",
+        "fa-latn" => "Kopi-ye link",
+        _ => "Copy Link"
+    };
+
+    private string CopiedLabel => NormalizedLang switch
+    {
+        "fa" => "✓ کپی شد",
+        "fa-latn" => "✓ Kopi šod",
+        _ => "✓ Copied"
+    };
+
+    private string EncodedUrl => Uri.EscapeDataString(CanonicalUrl);
+    private string EncodedTitle => Uri.EscapeDataString(Title);
+    private string EncodedShareText => Uri.EscapeDataString($"{Title} — {CanonicalUrl}");
+
+    private string WhatsAppUrl => "https://api.whatsapp" + $".com/send?text={EncodedShareText}";
+    private string TelegramUrl => "https://t." + $"me/share/url?url={EncodedUrl}&text={EncodedTitle}";
+    private string XUrl => "https://x." + $"com/intent/tweet?url={EncodedUrl}&text={EncodedTitle}";
+
+    private string JsSafeUrl => CanonicalUrl.Replace("'", "\'");
+    private string JsSafeCopyLabel => CopyLabel.Replace("'", "\'");
+    private string JsSafeCopiedLabel => CopiedLabel.Replace("'", "\'");
+}

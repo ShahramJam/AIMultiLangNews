@@ -1,0 +1,107 @@
+@using System
+@using System.Collections.Generic
+@using System.Threading.Tasks
+@using Microsoft.AspNetCore.Components
+@using MultiLangNews.Common.Localization
+@using MultiLangNews.Common.Models
+@inject CategoryPaginationService PaginationService
+
+<section class="archive-band" aria-label="Category Archive">
+    <div class="band-header">
+        <h2>@ArchiveHeading</h2>
+    </div>
+
+    @if (_items.Count == 0)
+    {
+        <p class="search-count">@NoMoreStoriesText</p>
+    }
+    else
+    {
+        <div class="archive-grid">
+            @foreach (var item in _items)
+            {
+                var ed = item.GetEditionOrFallback(Lang);
+                <article class="archive-card">
+                    <a href="/@Lang/@item.Category/@ed.Slug" class="card-link">
+                        @if (!string.IsNullOrWhiteSpace(item.ImageUrl))
+                        {
+                            <div class="aspect-16-9">
+                                <img src="@item.ImageUrl" alt="@ed.Title" loading="lazy" />
+                            </div>
+                        }
+                        <h3 class="topic-title">@ed.Title</h3>
+                        <p class="archive-summary">@ed.Summary</p>
+                        <div class="meta-row">
+                            <span class="meta-time">@EditorialLabels.FormatRelativeTime(Lang, item.PublishedAt)</span>
+                            @if (!string.IsNullOrWhiteSpace(item.SourceName))
+                            {
+                                <span class="meta-sep">•</span>
+                                <span>@item.SourceName</span>
+                            }
+                        </div>
+                    </a>
+                </article>
+            }
+        </div>
+    }
+
+    <div class="pagination-bar">
+        @if (!string.IsNullOrWhiteSpace(ContinuationToken))
+        {
+            <a href="/@Lang/@Category" class="load-more-btn secondary">
+                @BackToLatestText
+            </a>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_nextToken))
+        {
+            <a href="/@Lang/@Category?token=@Uri.EscapeDataString(_nextToken)" class="load-more-btn">
+                @LoadMoreText
+            </a>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Lang { get; set; } = "en";
+    [Parameter, EditorRequired] public string Category { get; set; } = "world";
+    [Parameter] public string? ContinuationToken { get; set; }
+
+    private IReadOnlyList<NewsArticle> _items = [];
+    private string? _nextToken;
+
+    private string ArchiveHeading => Lang switch
+    {
+        "fa" => $"آرشیو {EditorialLabels.GetCategoryLabel(Lang, Category)}",
+        "fa-latn" => $"Âršiv-e {EditorialLabels.GetCategoryLabel(Lang, Category)}",
+        _ => $"More in {EditorialLabels.GetCategoryLabel(Lang, Category)}"
+    };
+
+    private string LoadMoreText => Lang switch
+    {
+        "fa" => "مشاهده خبرهای بیشتر",
+        "fa-latn" => "Mošâhede-ye xabarhâ-ye bištar",
+        _ => "Load More Stories"
+    };
+
+    private string BackToLatestText => Lang switch
+    {
+        "fa" => "بازگشت به تازه‌ترین خبرها",
+        "fa-latn" => "Bâzgašt be tâzetarin xabarhâ",
+        _ => "← Back to Latest"
+    };
+
+    private string NoMoreStoriesText => Lang switch
+    {
+        "fa" => "خبر بیشتری در این بخش موجود نیست.",
+        "fa-latn" => "Xabar-e bištari dar in baxš mowjud nist.",
+        _ => "No additional stories in this category."
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var result = await PaginationService.GetPageAsync(Category, ContinuationToken, pageSize: 12);
+        _items = result.Items;
+        _nextToken = result.NextContinuationToken;
+    }
+}

@@ -1,20 +1,22 @@
-﻿@using System.Globalization
-@{
-    var culture = CultureInfo.CurrentUICulture;
-    var dir = culture.TextInfo.IsRightToLeft ? "rtl" : "ltr";
-}
+@using System.Globalization
 <!DOCTYPE html>
-<html lang="@culture.TwoLetterISOLanguageName" dir="@dir">
+<html lang="@CultureInfo.CurrentUICulture.Name" dir="@(CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft ? "rtl" : "ltr")">
+
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Vazirmatn:wght@400;600;700;800&display=swap" />
     <link rel="stylesheet" href="@Assets["app.css"]" />
+    <ImportMap />
     <HeadOutlet />
 </head>
 
 <body>
     <Routes />
-    <script src="_framework/blazor.web.js"></script>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>
+
 </html>
