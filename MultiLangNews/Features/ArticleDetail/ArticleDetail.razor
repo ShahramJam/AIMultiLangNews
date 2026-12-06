@@ -1,0 +1,172 @@
+﻿@page "/{lang}/{category}/{slug}"
+@attribute [OutputCache(PolicyName = "NewsEdition")]
+@using Markdig
+@using Microsoft.AspNetCore.OutputCaching
+@using MultiLangNews.Common.Data
+@using MultiLangNews.Common.Models
+@using MultiLangNews.Common.Localization
+@inject INewsRepository Repo
+@inject NavigationManager Nav
+
+@if (_article is null || _edition is null)
+{
+    <PageTitle>404 — Not Found</PageTitle>
+    <div class="not-found-box">
+        <h1>
+            @(Lang switch
+            {
+                "sv" => "Artikeln hittades inte",
+                "fa" => "مقاله مورد نظر یافت نشد",
+                _ => "Article not found"
+            })
+        </h1>
+        <a href="/@Lang" class="back-link">
+            @(Lang switch
+            {
+                "sv" => "← Tillbaka till startsidan",
+                "fa" => "بازگشت به صفحه اصلی ←",
+                _ => "← Back to Front Page"
+            })
+        </a>
+    </div>
+}
+else
+{
+    <PageTitle>@_edition.Title — News</PageTitle>
+
+    <HeadContent>
+        <meta name="description" content="@_edition.Summary" />
+        <link rel="canonical" href="@CanonicalUrl" />
+
+        @foreach (var kvp in _article.Editions)
+        {
+            <link rel="alternate" hreflang="@kvp.Key" href="@GetEditionUrl(kvp.Key, kvp.Value.Slug)" />
+        }
+
+        <meta property="og:type" content="article" />
+        <meta property="og:title" content="@_edition.Title" />
+        <meta property="og:description" content="@_edition.Summary" />
+        <meta property="og:url" content="@CanonicalUrl" />
+        <meta property="article:published_time" content="@_article.PublishedAt.ToString("O")" />
+        <meta property="article:section" content="@_article.Category" />
+        @if (!string.IsNullOrWhiteSpace(_article.ImageUrl))
+        {
+            <meta property="og:image" content="@_article.ImageUrl" />
+        }
+
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content="@_edition.Title" />
+        <meta name="twitter:description" content="@_edition.Summary" />
+        @if (!string.IsNullOrWhiteSpace(_article.ImageUrl))
+        {
+            <meta name="twitter:image" content="@_article.ImageUrl" />
+        }
+    </HeadContent>
+
+    <article class="article-container">
+        <div class="article-breadcrumb">
+            <a href="/@Lang/@_article.Category" class="cat-badge">
+                @EditorialLabels.GetCategoryLabel(Lang, _article.Category)
+            </a>
+        </div>
+
+        <h1 class="article-headline">@_edition.Title</h1>
+        <p class="article-lead">@_edition.Summary</p>
+
+        <div class="article-toolbar">
+            <div class="article-meta">
+                <time datetime="@_article.PublishedAt.ToString("O")">
+                    @EditorialLabels.FormatRelativeTime(Lang, _article.PublishedAt)
+                </time>
+                @if (!string.IsNullOrWhiteSpace(_article.SourceName))
+                {
+                    <span class="meta-sep">•</span>
+                    <span>
+                        @(Lang switch { "sv" => "Källa:", "fa" => "منبع:", _ => "Source:" }) @_article.SourceName
+                    </span>
+                }
+            </div>
+
+            <div class="story-editions" aria-label="Read this story in another language">
+                <span class="story-editions-label">
+                    @(Lang switch
+                    {
+                        "sv" => "Läs på:",
+                        "fa" => "مطالعه به زبان:",
+                        _ => "Read in:"
+                    })
+                </span>
+                @foreach (var edOption in SupportedEditions)
+                {
+                    if (_article.Editions.TryGetValue(edOption.Code, out var targetEdition))
+                    {
+                        var isCurrent = edOption.Code == Lang;
+                        <a href="/@edOption.Code/@_article.Category/@targetEdition.Slug"
+                           dir="@edOption.Dir"
+                           class="edition-pill @(isCurrent ? "current" : "")"
+                           aria-current="@(isCurrent ? "page" : null)">
+                            @edOption.Label
+                        </a>
+                    }
+                }
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_article.ImageUrl))
+        {
+            <figure class="article-hero-media">
+                <img src="@_article.ImageUrl" alt="@_edition.Title" />
+            </figure>
+        }
+
+        <div class="article-body">
+            @((MarkupString)_renderedBodyHtml)
+        </div>
+    </article>
+}
+
+@code {
+    [Parameter] public string Lang { get; set; } = "en";
+    [Parameter] public string Category { get; set; } = "world";
+    [Parameter] public string Slug { get; set; } = string.Empty;
+
+    private NewsArticle? _article;
+    private LocalizedEdition? _edition;
+    private string _renderedBodyHtml = string.Empty;
+
+    private sealed record EditionOption(string Code, string Label, string Dir);
+
+     
+    private static readonly EditionOption[] SupportedEditions =
+    [
+        new("en", "English", "ltr"),
+        new("fa", "فارسی", "rtl"),
+        new("fa-latn", "Pârsi (UniPers)", "ltr")
+    ];
+
+    private static readonly MarkdownPipeline SafeMarkdownPipeline = new MarkdownPipelineBuilder()
+        .DisableHtml()
+        .UseAdvancedExtensions()
+        .Build();
+
+    private string CanonicalUrl => _article is not null && _edition is not null
+        ? GetEditionUrl(Lang, _edition.Slug)
+        : string.Empty;
+
+    private string GetEditionUrl(string langCode, string slug) =>
+        $"{Nav.BaseUri.TrimEnd('/')}/{langCode}/{_article!.Category}/{slug}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var normalized = Lang.ToLowerInvariant();
+        Lang = normalized is "en" or "fa" or "fa-latn" ? normalized : "en";
+        _article = await Repo.GetBySlugAsync(Category, Lang, Slug);
+
+        if (_article is not null)
+        {
+            _edition = _article.GetEditionOrFallback(Lang);
+            _renderedBodyHtml = Markdown.ToHtml(_edition.BodyMarkdown, SafeMarkdownPipeline);
+        }
+    }
+
+}

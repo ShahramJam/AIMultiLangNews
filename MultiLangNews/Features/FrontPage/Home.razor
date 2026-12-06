@@ -1,0 +1,174 @@
+﻿@page "/{lang}"
+@page "/{lang}/{category}"
+@attribute [OutputCache(PolicyName = "NewsEdition")]
+@using Microsoft.AspNetCore.OutputCaching
+@using MultiLangNews.Common.Data
+@using MultiLangNews.Common.Models
+@using MultiLangNews.Common.Localization
+@inject INewsRepository Repo
+
+<PageTitle>@PageTitleText</PageTitle>
+
+@if (_articles.Count == 0)
+{
+    <div class="empty-state">
+        <h2>
+            @(Lang switch
+            {
+                "fa" => "هنوز خبری منتشر نشده است",
+                "fa-latn" => "Hanuz xabari montašer našode ast",
+                _ => "No stories published yet"
+            })
+        </h2>
+    </div>
+     
+  
+}
+else
+{
+    var lead = _articles[0];
+    var leadEdition = lead.GetEditionOrFallback(Lang);
+    var secondary = _articles.Skip(1).Take(3).ToList();
+    var textOnly = _articles.Skip(4).Take(6).ToList();
+
+    <!-- TIER 1: BBC-Inspired 3-Column Hero Grid -->
+    <section class="hero-grid">
+        <!-- Main Lead Story -->
+        <article class="lead-card">
+            <a href="/@Lang/@lead.Category/@leadEdition.Slug" class="card-link">
+                @if (!string.IsNullOrWhiteSpace(lead.ImageUrl))
+                {
+                    <div class="aspect-16-9">
+                        <img src="@lead.ImageUrl" alt="@leadEdition.Title" loading="eager" />
+                    </div>
+                }
+                <h1 class="lead-title">@leadEdition.Title</h1>
+                <p class="lead-summary">@leadEdition.Summary</p>
+                <div class="meta-row">
+                    <span class="meta-time">@EditorialLabels.FormatRelativeTime(Lang, lead.PublishedAt)</span>
+                    <span class="meta-sep">|</span>
+                    <span class="meta-cat">@EditorialLabels.GetCategoryLabel(Lang, lead.Category)</span>
+                </div>
+            </a>
+        </article>
+
+        <!-- Secondary Visual Cards -->
+        <div class="secondary-stack">
+            @foreach (var item in secondary)
+            {
+                var ed = item.GetEditionOrFallback(Lang);
+                <article class="secondary-card">
+                    <a href="/@Lang/@item.Category/@ed.Slug" class="card-link">
+                        @if (!string.IsNullOrWhiteSpace(item.ImageUrl))
+                        {
+                            <div class="aspect-16-9">
+                                <img src="@item.ImageUrl" alt="@ed.Title" loading="lazy" />
+                            </div>
+                        }
+                        <h2 class="secondary-title">@ed.Title</h2>
+                        <div class="meta-row">
+                            <span class="meta-time">@EditorialLabels.FormatRelativeTime(Lang, item.PublishedAt)</span>
+                            <span class="meta-sep">|</span>
+                            <span class="meta-cat">@EditorialLabels.GetCategoryLabel(Lang, item.Category)</span>
+                        </div>
+                    </a>
+                </article>
+            }
+        </div>
+
+        <!-- Text-Only Fast-Scan Headlines (Zero extra image bandwidth) -->
+        <aside class="headlines-rail">
+            <h3 class="rail-heading">
+                @(Lang switch
+                {
+                    "sv" => "Senaste nytt",
+                    "fa" => "آخرین خبرها",
+                    "fa-latn" => "Âxarin xabarhâ",
+                    _ => "Latest Headlines"
+                })
+            </h3>
+            <ul class="headline-list">
+                @foreach (var item in textOnly)
+                {
+                    var ed = item.GetEditionOrFallback(Lang);
+                    <li class="headline-item">
+                        <a href="/@Lang/@item.Category/@ed.Slug">
+                            <span class="headline-text">@ed.Title</span>
+                            <span class="meta-time">@EditorialLabels.FormatRelativeTime(Lang, item.PublishedAt)</span>
+                        </a>
+                    </li>
+                }
+            </ul>
+        </aside>
+    </section>
+
+    <!-- TIER 2: Category Rows (Only shown on main edition home) -->
+    @if (string.IsNullOrWhiteSpace(Category))
+    {
+        @foreach (var cat in EditorialLabels.Categories)
+        {
+            var catArticles = _articles.Where(a => a.Category == cat).Take(4).ToList();
+            if (catArticles.Count > 0)
+            {
+                <section class="topic-band">
+                    <div class="band-header">
+                        <h2>@EditorialLabels.GetCategoryLabel(Lang, cat)</h2>
+                     
+                        <a href="/@Lang/@cat" class="see-all">
+                            @(Lang switch
+                            {
+                                "fa" => "مشاهده همه",
+                                "fa-latn" => "Mošâhede-ye hame",
+                                _ => "See all"
+                            })
+                        </a>
+
+                    </div>
+                    <div class="topic-grid">
+                        @foreach (var item in catArticles)
+                        {
+                            var ed = item.GetEditionOrFallback(Lang);
+                            <article class="topic-card">
+                                <a href="/@Lang/@item.Category/@ed.Slug" class="card-link">
+                                    @if (!string.IsNullOrWhiteSpace(item.ImageUrl))
+                                    {
+                                        <div class="aspect-16-9">
+                                            <img src="@item.ImageUrl" alt="@ed.Title" loading="lazy" />
+                                        </div>
+                                    }
+                                    <h3 class="topic-title">@ed.Title</h3>
+                                    <span class="meta-time">@EditorialLabels.FormatRelativeTime(Lang, item.PublishedAt)</span>
+                                </a>
+                            </article>
+                        }
+                    </div>
+                </section>
+            }
+        }
+    }
+}
+
+@code {
+    [Parameter] public string Lang { get; set; } = "en";
+    [Parameter] public string? Category { get; set; }
+
+    private IReadOnlyList<NewsArticle> _articles = [];
+
+    private string PageTitleText => string.IsNullOrWhiteSpace(Category)
+        ? (Lang switch
+        {
+            "sv" => "Nyheter — Senaste nytt",
+            "fa" => "اخبار — تازه‌ترین خبرها",
+            "fa-latn" => "Axbâr — Tâzetarin xabarhâ",
+            _ => "News — Breaking & World News"
+        })
+        : $"{EditorialLabels.GetCategoryLabel(Lang, Category)} — News";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var normalized = Lang.ToLowerInvariant();
+        Lang = normalized is "en" or "sv" or "fa" or "fa-latn" ? normalized : "en";
+        _articles = await Repo.GetLatestAsync(Category, limit: 30);
+    }
+
+}

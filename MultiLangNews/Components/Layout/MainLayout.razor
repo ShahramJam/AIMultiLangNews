@@ -1,0 +1,116 @@
+﻿@inherits LayoutComponentBase
+@using System
+@using System.Linq
+@using System.Threading.Tasks
+@using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Hosting
+@using Microsoft.Extensions.Hosting
+@using MultiLangNews.Common.Localization
+@using MultiLangNews.Features.AiIngestion
+@inject NavigationManager Nav
+@inject IWebHostEnvironment Env
+@inject GeminiNewsWorker NewsWorker
+
+@{
+    var currentLang = GetCurrentLang();
+}
+
+<div class="news-shell">
+    <!-- Top Edition Strip -->
+    <div class="edition-bar">
+        <div class="container edition-bar-inner">
+            <span class="edition-label">
+                @(currentLang switch
+                {
+                    "fa" => "نسخه:",
+                    "fa-latn" => "Nosxe:",
+                    _ => "Edition:"
+                })
+            </span>
+            <nav class="edition-links" aria-label="Language Editions">
+                <a href="/en" class="@(currentLang == "en" ? "active" : "")">English</a>
+                <span class="sep">|</span>
+                <a href="/fa" class="@(currentLang == "fa" ? "active" : "")" dir="rtl">فارسی</a>
+                <span class="sep">|</span>
+                <a href="/fa-latn" class="@(currentLang == "fa-latn" ? "active" : "")" dir="ltr">Pârsi (UniPers)</a>
+            </nav>
+
+            @if (Env.IsDevelopment())
+            {
+                <form method="post" @onsubmit="HandleManualSyncAsync" @formname="sync-news-form" style="margin-inline-start: auto;">
+                    <AntiforgeryToken />
+                    <button type="submit" class="sync-btn" disabled="@_isSyncing">
+                        @(_isSyncing ? "Syncing AI..." : "↻ Sync AI Now")
+                    </button>
+                </form>
+            }
+        </div>
+    </div>
+
+    <!-- Masthead & Category Navigation -->
+    <header class="masthead">
+        <div class="container masthead-inner">
+            <a href="/@currentLang" class="brand-logo">
+                <span class="brand-block">N</span>
+                <span class="brand-block">E</span>
+                <span class="brand-block">W</span>
+                <span class="brand-block">S</span>
+            </a>
+
+            <nav class="category-nav" aria-label="News Categories">
+                <a href="/@currentLang" class="cat-link">
+                    @(currentLang switch
+                    {
+                        "fa" => "صفحه اصلی",
+                        "fa-latn" => "Xâne",
+                        _ => "Home"
+                    })
+                </a>
+                @foreach (var cat in EditorialLabels.Categories)
+                {
+                    <a href="/@currentLang/@cat" class="cat-link">
+                        @EditorialLabels.GetCategoryLabel(currentLang, cat)
+                    </a>
+                }
+            </nav>
+        </div>
+    </header>
+
+    <main class="container main-content">
+        @Body
+    </main>
+
+    <footer class="site-footer">
+        <div class="container footer-inner">
+            <p>© @DateTime.UtcNow.Year MultiLang AI News — English • فارسی • Pârsi (UniPers)</p>
+        </div>
+    </footer>
+</div>
+
+@code {
+    private bool _isSyncing;
+
+    private async Task HandleManualSyncAsync()
+    {
+        _isSyncing = true;
+        try
+        {
+            await NewsWorker.TriggerSyncAsync();
+            Nav.NavigateTo(Nav.Uri, forceLoad: true);
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+    }
+
+    private string GetCurrentLang()
+    {
+        var relative = Nav.ToBaseRelativePath(Nav.Uri);
+        var firstSegment = relative.Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault()
+            ?.ToLowerInvariant();
+
+        return firstSegment is "en" or "fa" or "fa-latn" ? firstSegment : "en";
+    }
+}
