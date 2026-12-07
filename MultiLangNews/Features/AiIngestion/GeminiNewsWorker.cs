@@ -141,7 +141,6 @@ public sealed partial class GeminiNewsWorker(
 
                     var rawSummary = StripHtml(item.Summary?.Text ?? string.Empty);
 
-                    // Step 1: Write crisp English + idiomatic journalistic Persian (fa)
                     var enFa = await GenerateEnglishAndPersianAsync(
                         apiKey, feed.Category, feed.SourceName, rawTitle, rawSummary, ct);
 
@@ -150,7 +149,6 @@ public sealed partial class GeminiNewsWorker(
 
                     var normalizedFa = NormalizePersianTypography(enFa.Fa);
 
-                    // Step 2: Dedicated vocalized transliteration from Persian (fa) -> UniPers (fa-latn)
                     var faLatn = await TransliteratePersianToUniPersAsync(apiKey, normalizedFa, ct);
                     if (faLatn is null)
                         break;
@@ -273,7 +271,7 @@ public sealed partial class GeminiNewsWorker(
                - ' (apostrophe) for internal glottal stop ع / همزه (e.g., e'lâm, ba'd, mas'ul, jâm'e)
                - Standard Latin letters for remaining consonants: b, p, t, s, j, h, d, z, r, z, s, f, k, g, l, m, n, v, y
             3. Ezâfe & Grammar Connectors (CRITICAL):
-               - Write the spoken ezâfe explicitly as "-e" after consonants (e.g., "vezârat-e xâreje", "ra'is-e jomhur") and "-ye" after vowels (e.g., "jâm'e-ye jahâni", "dâneshgâh-e Tehrân" -> "dânešgâh-e Tehrân").
+               - Write the spoken ezâfe explicitly as "-e" after consonants (e.g., "vezârat-e xâreje", "ra'is-e jomhur") and "-ye" after vowels (e.g., "jâm'e-ye jahâni", "dânešgâh-e Tehrân").
                - Write verb prefixes and plural/indefinite suffixes naturally in UniPers: "mišavad" (می‌شود), "mikonand" (می‌کنند), "kešvarhâ" (کشورها), "barnâmehâ-ye" (برنامه‌های).
             4. Formatting & Slug:
                - Preserve all Markdown headings (##) and paragraph breaks from the Persian input.
@@ -314,8 +312,9 @@ public sealed partial class GeminiNewsWorker(
         var primaryModel = config["Gemini:Model"] ?? "gemini-2.5-flash";
         var fallbackModel = config["Gemini:FallbackModel"] ?? "gemini-2.5-flash-lite";
 
-        string[] modelsToTry = string.Equals(primaryModel, fallbackModel, StringComparison.OrdinalIgnoreCase) ? [primaryModel] : [primaryModel, fallbackModel];
-
+        string[] modelsToTry = string.Equals(primaryModel, fallbackModel, StringComparison.OrdinalIgnoreCase)
+            ? [primaryModel]
+            : [primaryModel, fallbackModel];
 
         var requestBody = new
         {
@@ -396,17 +395,13 @@ public sealed partial class GeminiNewsWorker(
         if (string.IsNullOrWhiteSpace(text))
             return text;
 
-        const string zwnj = "‌";
+        const string zwnj = "\u200C";
 
-        // Normalize Arabic Kaf/Yeh to standard Persian characters
         var normalized = text
-            .Replace('ك', 'ک') // ك -> ک
-            .Replace('ي', 'ی'); // ي -> ی
+            .Replace('ك', 'ک')
+            .Replace('ي', 'ی');
 
-        // Enforce ZWNJ after می / نمی verb prefixes
         normalized = PersianMiPrefixRegex().Replace(normalized, $"$1{zwnj}");
-
-        // Enforce ZWNJ before plural ها / های / هایی suffixes
         normalized = PersianHaSuffixRegex().Replace(normalized, $"{zwnj}$1");
 
         return normalized;
@@ -541,10 +536,10 @@ public sealed partial class GeminiNewsWorker(
         return cleaned.Trim('-');
     }
 
-    [GeneratedRegex(@"(نمی|می)\s+(?=[آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])")]
+    [GeneratedRegex(@"\b(نمی|می)\s+(?=[آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])")]
     private static partial Regex PersianMiPrefixRegex();
 
-    [GeneratedRegex(@"(?<=[آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])\s+(هایی|های|ها)")]
+    [GeneratedRegex(@"(?<=[آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])\s+(هایی|های|ها)\b")]
     private static partial Regex PersianHaSuffixRegex();
 
     [GeneratedRegex(@"<meta[^>]+(?:property|name)=[""']og:image[""'][^>]+content=[""']([^""']+)[""']", RegexOptions.IgnoreCase)]

@@ -1,3 +1,8 @@
 <Solution>
-  <Project Path="MultiLangNews/MultiLangNews.csproj" />
+  <Folder Name="/API/">
+    <Project Path="MultiLangNews/MultiLangNews.csproj" />
+  </Folder>
+  <Folder Name="/Tests/">
+    <Project Path="MultiLangNews.Tests/MultiLangNews.Tests.csproj" Id="4c76eee0-23e9-44ba-869b-d69c97276bbf" />
+  </Folder>
 </Solution>
