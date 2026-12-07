@@ -1,9 +1,3 @@
-using Microsoft.AspNetCore.OutputCaching;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-using MultiLangNews.Common.Data;
-using MultiLangNews.Common.Models;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -21,6 +15,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 using System.Xml.Linq;
+using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using MultiLangNews.Common.Data;
+using MultiLangNews.Common.Models;
 
 namespace MultiLangNews.Features.AiIngestion;
 
@@ -140,10 +141,18 @@ public sealed partial class GeminiNewsWorker(
 
                     var rawSummary = StripHtml(item.Summary?.Text ?? string.Empty);
 
-                    var localized = await GenerateMultiLanguageArticleAsync(
+                    // Step 1: Write crisp English + idiomatic journalistic Persian (fa)
+                    var enFa = await GenerateEnglishAndPersianAsync(
                         apiKey, feed.Category, feed.SourceName, rawTitle, rawSummary, ct);
 
-                    if (localized is null)
+                    if (enFa is null)
+                        break;
+
+                    var normalizedFa = NormalizePersianTypography(enFa.Fa);
+
+                    // Step 2: Dedicated vocalized transliteration from Persian (fa) -> UniPers (fa-latn)
+                    var faLatn = await TransliteratePersianToUniPersAsync(apiKey, normalizedFa, ct);
+                    if (faLatn is null)
                         break;
 
                     var imageUrl = await ResolveImageUrlAsync(item, link, ct);
@@ -159,9 +168,18 @@ public sealed partial class GeminiNewsWorker(
                         ImageUrl = imageUrl,
                         Editions = new Dictionary<string, LocalizedEdition>
                         {
-                            ["en"] = localized.En with { Slug = EnsureSafeSlug(localized.En.Slug, localized.En.Title) },
-                            ["fa"] = localized.Fa with { Slug = EnsureSafeSlug(localized.Fa.Slug, localized.Fa.Title) },
-                            ["fa-latn"] = localized.FaLatn with { Slug = EnsureSafeAsciiSlug(localized.FaLatn.Slug, localized.En.Slug) }
+                            ["en"] = enFa.En with
+                            {
+                                Slug = EnsureSafeSlug(enFa.En.Slug, enFa.En.Title)
+                            },
+                            ["fa"] = normalizedFa with
+                            {
+                                Slug = EnsureSafeSlug(normalizedFa.Slug, normalizedFa.Title)
+                            },
+                            ["fa-latn"] = faLatn with
+                            {
+                                Slug = EnsureSafeUniPersSlug(faLatn.Slug, faLatn.Title)
+                            }
                         }
                     };
 
@@ -182,6 +200,233 @@ public sealed partial class GeminiNewsWorker(
 
         logger.LogInformation("AI ingestion cycle complete. Added {Count} new multi-language articles.", createdCount);
         return createdCount;
+    }
+
+    private async Task<EnFaPayload?> GenerateEnglishAndPersianAsync(
+        string apiKey,
+        string category,
+        string sourceName,
+        string rawTitle,
+        string rawSummary,
+        CancellationToken ct)
+    {
+        var prompt = $"""
+            You are a senior bilingual news editor for a prestigious international public broadcaster (similar to BBC World & BBC Persian).
+            Rewrite the following news item into an objective, factual, well-structured journalistic article in TWO editions:
+
+            1. "en" — Crisp, authoritative international English journalism.
+            2. "fa" — Idiomatic, natural journalistic Persian (فارسی معیار خبری).
+
+            STRICT PERSIAN ("fa") EDITORIAL RULES:
+            - Do NOT translate word-for-word from English ("translationese"). Adapt idioms and sentence structure into natural Persian journalism.
+            - Prefer active voice over English-style passive constructions (e.g., write «پلیس او را بازداشت کرد» instead of «او توسط پلیس دستگیر شد»).
+            - Use authentic Persian journalistic vocabulary (e.g., «بر اساس گزارش‌ها», «مقام‌های محلی», «سخنگوی دولت», «ابراز نگرانی کرد»).
+            - Always use the Persian half-space (نیم‌فاصله / ZWNJ) in prefixes and suffixes: «می‌شود», «می‌کنند», «نمی‌تواند», «کشورها», «برنامه‌های», «خانه‌ای».
+            - Use Persian quotation marks («...») and Persian commas (،).
+            - Keep summary to 1–2 crisp sentences and bodyMarkdown to 2–3 well-structured Markdown paragraphs.
+            - Do NOT invent any facts beyond the provided source item.
+
+            Category: {category}
+            Source: {sourceName}
+            Original Headline: {rawTitle}
+            Original Summary: {rawSummary}
+            """;
+
+        var editionSchema = BuildEditionSchema();
+        var responseSchema = new
+        {
+            type = "OBJECT",
+            properties = new
+            {
+                en = editionSchema,
+                fa = editionSchema
+            },
+            required = new[] { "en", "fa" }
+        };
+
+        var jsonText = await CallGeminiWithFallbackAsync(apiKey, prompt, responseSchema, temperature: 0.3, ct);
+        if (string.IsNullOrWhiteSpace(jsonText))
+            return null;
+
+        return JsonSerializer.Deserialize<EnFaPayload>(jsonText, JsonOpts);
+    }
+
+    private async Task<LocalizedEdition?> TransliteratePersianToUniPersAsync(
+        string apiKey,
+        LocalizedEdition persianEdition,
+        CancellationToken ct)
+    {
+        var prompt = $"""
+            You are an expert Persian linguist specializing in the official UniPers (Universal Persian / الفبای یونیپرس) Latin orthography.
+            Convert the following Persian ("fa") news article into exact, natural UniPers ("fa-latn") script.
+
+            STRICT UNIPERS ORTHOGRAPHY RULES:
+            1. Vowels:
+               - Long vowels: â (آ / ا کشیده), u (او / و), i (ای / ی)
+               - Short vowels (MUST be written explicitly according to standard Tehrani/literary pronunciation): a (فتحه), e (کسره), o (ضمه)
+            2. Consonants:
+               - š for ش
+               - ž for ژ
+               - č for چ
+               - ğ for غ and ق
+               - x for خ
+               - ' (apostrophe) for internal glottal stop ع / همزه (e.g., e'lâm, ba'd, mas'ul, jâm'e)
+               - Standard Latin letters for remaining consonants: b, p, t, s, j, h, d, z, r, z, s, f, k, g, l, m, n, v, y
+            3. Ezâfe & Grammar Connectors (CRITICAL):
+               - Write the spoken ezâfe explicitly as "-e" after consonants (e.g., "vezârat-e xâreje", "ra'is-e jomhur") and "-ye" after vowels (e.g., "jâm'e-ye jahâni", "dâneshgâh-e Tehrân" -> "dânešgâh-e Tehrân").
+               - Write verb prefixes and plural/indefinite suffixes naturally in UniPers: "mišavad" (می‌شود), "mikonand" (می‌کنند), "kešvarhâ" (کشورها), "barnâmehâ-ye" (برنامه‌های).
+            4. Formatting & Slug:
+               - Preserve all Markdown headings (##) and paragraph breaks from the Persian input.
+               - Do NOT translate into English—every word must be the exact UniPers rendering of the Persian text.
+               - For "slug", provide a URL-safe lowercase ASCII slug with hyphens only (no diacritics or apostrophes in slug).
+
+            FEW-SHOT EXAMPLE:
+            Persian Input:
+            Title: «وزارت امور خارجه سوئد از آغاز مذاکرات جدید در استکهلم خبر داد»
+            Summary: «سخنگوی دولت سوئد اعلام کرد که نمایندگان کشورهای اروپایی هفته آینده درباره امنیت سایبری گفت‌وگو می‌کنند.»
+            UniPers Output:
+            Title: "Vezârat-e omur-e xâreje-ye Su'ed az âğâz-e mozâkerât-e jadid dar Estokholm xabar dâd"
+            Summary: "Soxangu-ye dowlat-e Su'ed e'lâm kard ke namâyandegân-e kešvarhâ-ye Orupâyi hafte-ye âyande darbâre-ye amniyat-e sâyberi goftogu mikonand."
+            Slug: "vezarat-e-omur-e-khareje-ye-sued-az-aghaz-e-mozakerat-e-jadid"
+
+            PERSIAN ARTICLE TO CONVERT:
+            Title: {persianEdition.Title}
+            Summary: {persianEdition.Summary}
+            BodyMarkdown:
+            {persianEdition.BodyMarkdown}
+            """;
+
+        var responseSchema = BuildEditionSchema();
+        var jsonText = await CallGeminiWithFallbackAsync(apiKey, prompt, responseSchema, temperature: 0.15, ct);
+        if (string.IsNullOrWhiteSpace(jsonText))
+            return null;
+
+        return JsonSerializer.Deserialize<LocalizedEdition>(jsonText, JsonOpts);
+    }
+
+    private async Task<string?> CallGeminiWithFallbackAsync(
+        string apiKey,
+        string prompt,
+        object responseSchema,
+        double temperature,
+        CancellationToken ct)
+    {
+        var primaryModel = config["Gemini:Model"] ?? "gemini-2.5-flash";
+        var fallbackModel = config["Gemini:FallbackModel"] ?? "gemini-2.5-flash-lite";
+
+        string[] modelsToTry = string.Equals(primaryModel, fallbackModel, StringComparison.OrdinalIgnoreCase) ? [primaryModel] : [primaryModel, fallbackModel];
+
+
+        var requestBody = new
+        {
+            contents = new[]
+            {
+                new { parts = new[] { new { text = prompt } } }
+            },
+            generationConfig = new
+            {
+                temperature,
+                responseMimeType = "application/json",
+                responseSchema
+            }
+        };
+
+        var client = httpFactory.CreateClient("GeminiClient");
+
+        foreach (var model in modelsToTry)
+        {
+            for (var attempt = 1; attempt <= 2; attempt++)
+            {
+                if (ct.IsCancellationRequested)
+                    return null;
+
+                var endpoint = "https://generativelanguage" + ".googleapis.com"
+                             + $"/v1beta/models/{model}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+
+                using var response = await client.PostAsJsonAsync(endpoint, requestBody, ct);
+
+                if (response.IsSuccessStatusCode)
+                {
+                    var geminiResponse = await response.Content.ReadFromJsonAsync<GeminiApiResponse>(JsonOpts, ct);
+                    return geminiResponse?.Candidates?.FirstOrDefault()?.Content?.Parts?.FirstOrDefault()?.Text;
+                }
+
+                var status = (int)response.StatusCode;
+                if (status is 429 or 503)
+                {
+                    logger.LogWarning(
+                        "Gemini model {Model} returned {Status} on attempt {Attempt}. Retrying...",
+                        model, status, attempt);
+                    await Task.Delay(TimeSpan.FromSeconds(3 * attempt), ct);
+                    continue;
+                }
+
+                var errBody = await response.Content.ReadAsStringAsync(ct);
+                logger.LogWarning("Gemini API returned {Status} for {Model}: {Error}", response.StatusCode, model, errBody);
+                break;
+            }
+        }
+
+        return null;
+    }
+
+    private static object BuildEditionSchema() => new
+    {
+        type = "OBJECT",
+        properties = new
+        {
+            title = new { type = "STRING" },
+            summary = new { type = "STRING" },
+            bodyMarkdown = new { type = "STRING" },
+            slug = new { type = "STRING" }
+        },
+        required = new[] { "title", "summary", "bodyMarkdown", "slug" }
+    };
+
+    private static LocalizedEdition NormalizePersianTypography(LocalizedEdition fa) =>
+        fa with
+        {
+            Title = FixPersianHalfSpaces(fa.Title),
+            Summary = FixPersianHalfSpaces(fa.Summary),
+            BodyMarkdown = FixPersianHalfSpaces(fa.BodyMarkdown)
+        };
+
+    private static string FixPersianHalfSpaces(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return text;
+
+        const string zwnj = "‌";
+
+        // Normalize Arabic Kaf/Yeh to standard Persian characters
+        var normalized = text
+            .Replace('ك', 'ک') // ك -> ک
+            .Replace('ي', 'ی'); // ي -> ی
+
+        // Enforce ZWNJ after می / نمی verb prefixes
+        normalized = PersianMiPrefixRegex().Replace(normalized, $"$1{zwnj}");
+
+        // Enforce ZWNJ before plural ها / های / هایی suffixes
+        normalized = PersianHaSuffixRegex().Replace(normalized, $"{zwnj}$1");
+
+        return normalized;
+    }
+
+    private static string EnsureSafeUniPersSlug(string candidate, string fallbackTitle)
+    {
+        var raw = string.IsNullOrWhiteSpace(candidate) ? fallbackTitle : candidate;
+        var ascii = raw.Trim().ToLowerInvariant()
+            .Replace("â", "a")
+            .Replace("š", "sh")
+            .Replace("ž", "zh")
+            .Replace("č", "ch")
+            .Replace("ğ", "gh")
+            .Replace("x", "kh")
+            .Replace("'", string.Empty)
+            .Replace("’", string.Empty);
+
+        var cleaned = AsciiSlugCleanRegex().Replace(ascii, "-");
+        return cleaned.Trim('-');
     }
 
     private async Task<List<SyndicationItem>> FetchRssItemsAsync(string feedUrl, CancellationToken ct)
@@ -213,7 +458,7 @@ public sealed partial class GeminiNewsWorker(
     {
         var rssImage = ExtractImageFromRssXml(item);
         if (!string.IsNullOrWhiteSpace(rssImage))
-            return UpgradeBbcImageResolution(rssImage);
+            return UpgradeImageResolution(rssImage);
 
         try
         {
@@ -239,7 +484,7 @@ public sealed partial class GeminiNewsWorker(
                 if (Uri.TryCreate(rawUrl, UriKind.Absolute, out var validUri) &&
                     (validUri.Scheme == Uri.UriSchemeHttp || validUri.Scheme == Uri.UriSchemeHttps))
                 {
-                    return UpgradeBbcImageResolution(validUri.ToString());
+                    return UpgradeImageResolution(validUri.ToString());
                 }
             }
         }
@@ -274,121 +519,8 @@ public sealed partial class GeminiNewsWorker(
         return null;
     }
 
-    private static string UpgradeBbcImageResolution(string url) =>
-        url.Contains("ichef.bbci.co.uk", StringComparison.OrdinalIgnoreCase)
-            ? url.Replace("/standard/240/", "/standard/976/", StringComparison.OrdinalIgnoreCase)
-            : url;
-
-    private async Task<GeminiMultiLangPayload?> GenerateMultiLanguageArticleAsync(
-        string apiKey,
-        string category,
-        string sourceName,
-        string rawTitle,
-        string rawSummary,
-        CancellationToken ct)
-    {
-        var primaryModel = config["Gemini:Model"] ?? "gemini-2.5-flash";
-        var fallbackModel = config["Gemini:FallbackModel"] ?? "gemini-2.5-flash-lite";
-
-        var modelsToTry = primaryModel.Equals(fallbackModel, StringComparison.OrdinalIgnoreCase)
-            ? new[] { primaryModel }
-            : new[] { primaryModel, fallbackModel };
-
-        var prompt = $"""
-            You are a senior international news editor for a neutral, factual public news organization.
-            Rewrite the following news item into a clear, objective, well-structured journalistic article in THREE editions:
-            1. English ("en")
-            2. Persian in Perso-Arabic script ("fa") — natural, formal journalistic Persian
-            3. Persian in UniPers Latin script ("fa-latn") — exact transliteration of the Persian edition using the UniPers alphabet (â for long a, a/e/o for short vowels, u/i for long vowels, š for ش, ž for ژ, č for چ, ğ for غ/ق, x for خ). For the "fa-latn" slug, use plain ASCII lowercase letters and hyphens only (no diacritics in URLs).
-
-            Rules:
-            - Do not invent facts beyond the provided source information.
-            - Write 2 to 3 concise Markdown paragraphs for bodyMarkdown (you may use ## subheadings or bullet points if helpful).
-            - Keep summary to 1–2 crisp sentences.
-            - Create a URL-friendly slug for each edition (lowercase words separated by hyphens, no spaces or punctuation).
-
-            Category: {category}
-            Source: {sourceName}
-            Original Headline: {rawTitle}
-            Original Summary: {rawSummary}
-            """;
-
-        var editionSchema = new
-        {
-            type = "OBJECT",
-            properties = new
-            {
-                title = new { type = "STRING" },
-                summary = new { type = "STRING" },
-                bodyMarkdown = new { type = "STRING" },
-                slug = new { type = "STRING" }
-            },
-            required = new[] { "title", "summary", "bodyMarkdown", "slug" }
-        };
-
-        var requestBody = new
-        {
-            contents = new[]
-            {
-                new { parts = new[] { new { text = prompt } } }
-            },
-            generationConfig = new
-            {
-                temperature = 0.3,
-                responseMimeType = "application/json",
-                responseSchema = new
-                {
-                    type = "OBJECT",
-                    properties = new
-                    {
-                        en = editionSchema,
-                        fa = editionSchema,
-                        fa_latn = editionSchema
-                    },
-                    propertyOrdering = new[] { "en", "fa", "fa_latn" },
-                    required = new[] { "en", "fa", "fa_latn" }
-                }
-            }
-        };
-
-        var client = httpFactory.CreateClient("GeminiClient");
-
-        foreach (var model in modelsToTry)
-        {
-            var endpoint = "https://generativelanguage" + ".googleapis.com"
-                         + $"/v1beta/models/{model}:generateContent?key={Uri.EscapeDataString(apiKey)}";
-
-            for (var attempt = 1; attempt <= 2; attempt++)
-            {
-                using var response = await client.PostAsJsonAsync(endpoint, requestBody, ct);
-
-                if (response.IsSuccessStatusCode)
-                {
-                    var geminiResponse = await response.Content.ReadFromJsonAsync<GeminiApiResponse>(JsonOpts, ct);
-                    var jsonText = geminiResponse?.Candidates?.FirstOrDefault()?.Content?.Parts?.FirstOrDefault()?.Text;
-
-                    if (string.IsNullOrWhiteSpace(jsonText))
-                        return null;
-
-                    return JsonSerializer.Deserialize<GeminiMultiLangPayload>(jsonText, JsonOpts);
-                }
-
-                var statusCode = (int)response.StatusCode;
-                if (statusCode is 429 or 503 && attempt == 1)
-                {
-                    logger.LogWarning("Gemini model {Model} returned {Status}. Retrying in 3 seconds...", model, response.StatusCode);
-                    await Task.Delay(TimeSpan.FromSeconds(3), ct);
-                    continue;
-                }
-
-                var errBody = await response.Content.ReadAsStringAsync(ct);
-                logger.LogWarning("Gemini model {Model} failed with {Status}: {Error}", model, response.StatusCode, errBody);
-                break;
-            }
-        }
-
-        return null;
-    }
+    private static string UpgradeImageResolution(string url) =>
+        url.Replace("/ace/standard/240/", "/ace/standard/976/", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsRoundupTitle(string title) =>
         RoundupPrefixes.Any(prefix => title.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
@@ -409,12 +541,11 @@ public sealed partial class GeminiNewsWorker(
         return cleaned.Trim('-');
     }
 
-    private static string EnsureSafeAsciiSlug(string candidate, string fallbackAscii)
-    {
-        var raw = string.IsNullOrWhiteSpace(candidate) ? fallbackAscii : candidate;
-        var cleaned = AsciiSlugCleanRegex().Replace(raw.Trim().ToLowerInvariant(), "-").Trim('-');
-        return string.IsNullOrWhiteSpace(cleaned) ? fallbackAscii : cleaned;
-    }
+    [GeneratedRegex(@"(نمی|می)\s+(?=[آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])")]
+    private static partial Regex PersianMiPrefixRegex();
+
+    [GeneratedRegex(@"(?<=[آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])\s+(هایی|های|ها)")]
+    private static partial Regex PersianHaSuffixRegex();
 
     [GeneratedRegex(@"<meta[^>]+(?:property|name)=[""']og:image[""'][^>]+content=[""']([^""']+)[""']", RegexOptions.IgnoreCase)]
     private static partial Regex OgImagePropertyFirstRegex();
@@ -433,10 +564,9 @@ public sealed partial class GeminiNewsWorker(
 
     private sealed record FeedSource(string Category, string SourceName, string Url);
 
-    private sealed record GeminiMultiLangPayload(
+    private sealed record EnFaPayload(
         [property: JsonPropertyName("en")] LocalizedEdition En,
-        [property: JsonPropertyName("fa")] LocalizedEdition Fa,
-        [property: JsonPropertyName("fa_latn")] LocalizedEdition FaLatn);
+        [property: JsonPropertyName("fa")] LocalizedEdition Fa);
 
     private sealed record GeminiApiResponse(List<GeminiCandidate>? Candidates);
     private sealed record GeminiCandidate(GeminiContent? Content);
