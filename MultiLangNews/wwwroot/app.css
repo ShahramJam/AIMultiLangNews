@@ -1,5 +1,3 @@
-
-
 :root {
     --brand-green: #154734; /* Deep Nordic Forest Green */
     --brand-green-dark: #0E3124; /* Darker Pine for top bar */
@@ -83,6 +81,34 @@ html[dir="rtl"] body {
         color: #49665B;
     }
 
+.dev-sync-form {
+    margin-inline-start: auto;
+}
+
+.sync-btn {
+    background: rgba(255, 255, 255, 0.12);
+    color: #FAF6EE;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 4px;
+    padding: 0.2rem 0.65rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+    .sync-btn:hover:not(:disabled) {
+        background: var(--accent-amber);
+        color: #141C19;
+        border-color: var(--accent-amber);
+    }
+
+    .sync-btn:disabled {
+        opacity: 0.6;
+        cursor: wait;
+    }
+
 /* Masthead & Category Navigation */
 .masthead {
     border-bottom: 2px solid var(--brand-green);
@@ -124,7 +150,7 @@ html[dir="rtl"] body {
 .category-nav {
     display: flex;
     flex-wrap: wrap;
-    gap: 1.25rem;
+    gap: 0.85rem;
 }
 
 .cat-link {
@@ -132,19 +158,29 @@ html[dir="rtl"] body {
     color: var(--ink-primary);
     font-weight: 700;
     font-size: 0.95rem;
-    padding-block: 0.25rem;
+    padding: 0.3rem 0.65rem;
+    border-radius: 4px;
     border-bottom: 3px solid transparent;
-    transition: border-color 0.15s ease, color 0.15s ease;
+    transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
     .cat-link:hover {
         color: var(--brand-green);
+        background: var(--bg-sand);
         border-bottom-color: var(--accent-amber);
     }
 
-.main-content {
-    padding-block: 1.75rem 3rem;
-}
+    .cat-link.active {
+        background: var(--brand-green);
+        color: #FAF6EE;
+        font-weight: 800;
+        border-bottom-color: var(--accent-amber);
+    }
+
+        .cat-link.active:hover {
+            background: var(--brand-green-dark);
+            color: #FAF6EE;
+        }
 
 /* 16:9 Consistent Image Aspect Ratio */
 .aspect-16-9 {
@@ -518,7 +554,6 @@ html[dir="rtl"] body {
         text-decoration: underline;
     }
 
-
 .not-found-box {
     text-align: center;
     padding-block: 4rem;
@@ -704,7 +739,6 @@ html[dir="rtl"] body {
     }
 }
 
-
 /* Features/RelatedArticles Slice */
 .related-section {
     max-width: 780px;
@@ -818,6 +852,7 @@ html[dir="rtl"] body {
         grid-template-columns: 1fr;
     }
 }
+
 /* Features/ReadingEnhancements Slice */
 .share-bar {
     display: flex;
@@ -880,6 +915,7 @@ html[dir="rtl"] body {
     width: 100%;
     padding-block: 1.75rem 3rem;
 }
+
 /* Features/HealthDashboard Slice */
 .status-page {
     max-width: 920px;

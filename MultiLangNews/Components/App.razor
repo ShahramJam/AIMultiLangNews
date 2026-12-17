@@ -1,6 +1,11 @@
+@using System
 @using System.Globalization
+@using System.Linq
+@using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Http
+
 <!DOCTYPE html>
-<html lang="@CultureInfo.CurrentUICulture.Name" dir="@(CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft ? "rtl" : "ltr")">
+<html lang="@HtmlLang" dir="@HtmlDir">
 
 <head>
     <meta charset="utf-8" />
@@ -20,3 +25,28 @@
 </body>
 
 </html>
+
+@code {
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
+    private string HtmlLang
+    {
+        get
+        {
+            var pathSegment = HttpContext?.Request.Path.Value?
+                .Split('/', StringSplitOptions.RemoveEmptyEntries)
+                .FirstOrDefault()
+                ?.ToLowerInvariant();
+
+            if (pathSegment is "en" or "fa" or "fa-latn")
+            {
+                return pathSegment;
+            }
+
+            var cultureName = CultureInfo.CurrentUICulture.Name.ToLowerInvariant();
+            return cultureName is "en" or "fa" or "fa-latn" ? cultureName : "en";
+        }
+    }
+
+    private string HtmlDir => HtmlLang == "fa" ? "rtl" : "ltr";
+}

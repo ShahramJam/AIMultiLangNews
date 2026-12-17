@@ -6,6 +6,7 @@
 @using System.Linq
 @using System.Threading.Tasks
 @using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Http
 @using Microsoft.AspNetCore.OutputCaching
 @using MultiLangNews.Common.Localization
 @using MultiLangNews.Features.CategoryPagination
@@ -13,7 +14,28 @@
 
 <PageTitle>@PageTitleText</PageTitle>
 
-@if (_articles.Count == 0)
+@if (_isInvalidCategory)
+{
+    <div class="not-found-box">
+        <h1>
+            @(Lang switch
+            {
+                "fa" => "بخش مورد نظر یافت نشد",
+                "fa-latn" => "Baxš-e mored-e nazar yâft našod",
+                _ => "Category not found"
+            })
+        </h1>
+        <a href="/@Lang" class="back-link">
+            @(Lang switch
+            {
+                "fa" => "بازگشت به صفحه اصلی ←",
+                "fa-latn" => "← Bâzgašt be safhe-ye asli",
+                _ => "← Back to Front Page"
+            })
+        </a>
+    </div>
+}
+else if (_articles.Count == 0)
 {
     <div class="empty-state">
         <h2>
@@ -156,25 +178,49 @@ else
 }
 
 @code {
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
     [Parameter] public string Lang { get; set; } = "en";
     [Parameter] public string? Category { get; set; }
     [SupplyParameterFromQuery(Name = "token")] public string? ContinuationToken { get; set; }
 
     private IReadOnlyList<FrontPageArticleDto> _articles = [];
+    private bool _isInvalidCategory;
 
-    private string PageTitleText => string.IsNullOrWhiteSpace(Category)
-        ? (Lang switch
-        {
-            "fa" => "اخبار — تازه‌ترین خبرها",
-            "fa-latn" => "Axbâr — Tâzetarin xabarhâ",
-            _ => "News — Breaking & World News"
-        })
-        : $"{EditorialLabels.GetCategoryLabel(Lang, Category)} — News";
+    private string PageTitleText => _isInvalidCategory
+        ? "404 — Not Found"
+        : string.IsNullOrWhiteSpace(Category)
+            ? (Lang switch
+            {
+                "fa" => "اخبار — تازه‌ترین خبرها",
+                "fa-latn" => "Axbâr — Tâzetarin xabarhâ",
+                _ => "News — Breaking & World News"
+            })
+            : $"{EditorialLabels.GetCategoryLabel(Lang, Category)} — News";
 
     protected override async Task OnParametersSetAsync()
     {
-        var normalized = Lang.ToLowerInvariant();
-        Lang = normalized is "en" or "fa" or "fa-latn" ? normalized : "en";
+        var normalizedLang = Lang.ToLowerInvariant();
+        Lang = normalizedLang is "en" or "fa" or "fa-latn" ? normalizedLang : "en";
+
+        if (!string.IsNullOrWhiteSpace(Category))
+        {
+            var normalizedCategory = Category.Trim().ToLowerInvariant();
+            if (!EditorialLabels.Categories.Contains(normalizedCategory, StringComparer.OrdinalIgnoreCase))
+            {
+                _isInvalidCategory = true;
+                _articles = [];
+                if (HttpContext is not null)
+                {
+                    HttpContext.Response.StatusCode = StatusCodes.Status404NotFound;
+                }
+                return;
+            }
+
+            Category = normalizedCategory;
+        }
+
+        _isInvalidCategory = false;
         _articles = await FrontPageSvc.GetLatestHeadlinesAsync(Category, limit: 30);
     }
 }

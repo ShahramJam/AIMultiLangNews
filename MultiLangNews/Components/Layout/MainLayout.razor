@@ -1,13 +1,18 @@
 @inherits LayoutComponentBase
+@implements IDisposable
 @using System
 @using System.Linq
 @using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Components.Routing
 @using MultiLangNews.Common.Localization
 @using MultiLangNews.Features.AiIngestion
 @inject NavigationManager Nav
 
 @{
-    var currentLang = GetCurrentLang();
+    var segments = GetPathSegments();
+    var currentLang = GetCurrentLang(segments);
+    var currentSecondSegment = segments.Length > 1 ? segments[1].ToLowerInvariant() : null;
+    var isHome = segments.Length <= 1;
 }
 
 <div class="news-shell">
@@ -23,11 +28,11 @@
                 })
             </span>
             <nav class="edition-links" aria-label="Language Editions">
-                <a href="/en" class="@(currentLang == "en" ? "active" : "")">English</a>
+                <a href="@GetEditionSwitchUrl("en", segments)" class="@(currentLang == "en" ? "active" : "")">English</a>
                 <span class="sep">|</span>
-                <a href="/fa" class="@(currentLang == "fa" ? "active" : "")" dir="rtl">فارسی</a>
+                <a href="@GetEditionSwitchUrl("fa", segments)" class="@(currentLang == "fa" ? "active" : "")" dir="rtl">فارسی</a>
                 <span class="sep">|</span>
-                <a href="/fa-latn" class="@(currentLang == "fa-latn" ? "active" : "")" dir="ltr">Pârsi (UniPers)</a>
+                <a href="@GetEditionSwitchUrl("fa-latn", segments)" class="@(currentLang == "fa-latn" ? "active" : "")" dir="ltr">Pârsi (UniPers)</a>
             </nav>
 
             <DevSyncButton />
@@ -45,7 +50,9 @@
             </a>
 
             <nav class="category-nav" aria-label="News Categories">
-                <a href="/@currentLang" class="cat-link">
+                <a href="/@currentLang"
+                   class="cat-link @(isHome ? "active" : "")"
+                   aria-current="@(isHome ? "page" : null)">
                     @(currentLang switch
                     {
                         "fa" => "صفحه اصلی",
@@ -55,11 +62,19 @@
                 </a>
                 @foreach (var cat in EditorialLabels.Categories)
                 {
-                    <a href="/@currentLang/@cat" class="cat-link">
+                    var isCatActive = string.Equals(currentSecondSegment, cat, StringComparison.OrdinalIgnoreCase);
+                    <a href="/@currentLang/@cat"
+                       class="cat-link @(isCatActive ? "active" : "")"
+                       aria-current="@(isCatActive ? "page" : null)">
                         @EditorialLabels.GetCategoryLabel(currentLang, cat)
                     </a>
                 }
-                <a href="/@currentLang/search" class="cat-link">
+                @{
+                    var isSearchActive = string.Equals(currentSecondSegment, "search", StringComparison.OrdinalIgnoreCase);
+                }
+                <a href="/@currentLang/search"
+                   class="cat-link @(isSearchActive ? "active" : "")"
+                   aria-current="@(isSearchActive ? "page" : null)">
                     @(currentLang switch
                     {
                         "fa" => "🔍 جستجو",
@@ -86,13 +101,46 @@
 </div>
 
 @code {
-    private string GetCurrentLang()
+    protected override void OnInitialized()
+    {
+        Nav.LocationChanged += OnLocationChanged;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        Nav.LocationChanged -= OnLocationChanged;
+    }
+
+    private string[] GetPathSegments()
     {
         var relative = Nav.ToBaseRelativePath(Nav.Uri);
-        var firstSegment = relative.Split('/', StringSplitOptions.RemoveEmptyEntries)
-            .FirstOrDefault()
-            ?.ToLowerInvariant();
+        var pathOnly = relative.Split('?', '#')[0];
+        return pathOnly.Split('/', StringSplitOptions.RemoveEmptyEntries);
+    }
 
+    private static string GetCurrentLang(string[] segments)
+    {
+        var firstSegment = segments.FirstOrDefault()?.ToLowerInvariant();
         return firstSegment is "en" or "fa" or "fa-latn" ? firstSegment : "en";
+    }
+
+    private static string GetEditionSwitchUrl(string targetLang, string[] segments)
+    {
+        if (segments.Length == 2)
+        {
+            var second = segments[1].ToLowerInvariant();
+            if (EditorialLabels.Categories.Contains(second, StringComparer.OrdinalIgnoreCase)
+                || second is "search" or "status")
+            {
+                return $"/{targetLang}/{second}";
+            }
+        }
+
+        return $"/{targetLang}";
     }
 }
