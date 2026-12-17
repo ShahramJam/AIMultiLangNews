@@ -1,12 +1,17 @@
-﻿@page "/{lang}/{category}/{slug}"
+@page "/{lang}/{category}/{slug}"
 @attribute [OutputCache(PolicyName = "NewsEdition")]
+@using System
+@using System.Threading.Tasks
 @using Markdig
+@using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.AspNetCore.Http
 @using Microsoft.AspNetCore.OutputCaching
 @using MultiLangNews.Common.Data
-@using MultiLangNews.Common.Models
 @using MultiLangNews.Common.Localization
-@using MultiLangNews.Features.RelatedArticles
+@using MultiLangNews.Common.Models
 @using MultiLangNews.Features.ReadingEnhancements
+@using MultiLangNews.Features.RelatedArticles
 @inject INewsRepository Repo
 @inject NavigationManager Nav
 
@@ -17,16 +22,16 @@
         <h1>
             @(Lang switch
             {
-                "sv" => "Artikeln hittades inte",
                 "fa" => "مقاله مورد نظر یافت نشد",
+                "fa-latn" => "Maqâle-ye mored-e nazar yâft našod",
                 _ => "Article not found"
             })
         </h1>
         <a href="/@Lang" class="back-link">
             @(Lang switch
             {
-                "sv" => "← Tillbaka till startsidan",
                 "fa" => "بازگشت به صفحه اصلی ←",
+                "fa-latn" => "← Bâzgašt be safhe-ye asli",
                 _ => "← Back to Front Page"
             })
         </a>
@@ -87,7 +92,12 @@ else
                 {
                     <span class="meta-sep">•</span>
                     <span>
-                        @(Lang switch { "sv" => "Källa:", "fa" => "منبع:", _ => "Source:" }) @_article.SourceName
+                        @(Lang switch
+                        {
+                            "fa" => "منبع:",
+                            "fa-latn" => "Manba':",
+                            _ => "Source:"
+                        }) @_article.SourceName
                     </span>
                 }
             </div>
@@ -96,8 +106,8 @@ else
                 <span class="story-editions-label">
                     @(Lang switch
                     {
-                        "sv" => "Läs på:",
                         "fa" => "مطالعه به زبان:",
+                        "fa-latn" => "Motâle'e be zabân-e:",
                         _ => "Read in:"
                     })
                 </span>
@@ -106,7 +116,8 @@ else
                     if (_article.Editions.TryGetValue(edOption.Code, out var targetEdition))
                     {
                         var isCurrent = edOption.Code == Lang;
-                        <a href="/@edOption.Code/@_article.Category/@targetEdition.Slug"
+                        var encodedSlug = Uri.EscapeDataString(targetEdition.Slug);
+                        <a href="/@edOption.Code/@_article.Category/@encodedSlug"
                            dir="@edOption.Dir"
                            class="edition-pill @(isCurrent ? "current" : "")"
                            aria-current="@(isCurrent ? "page" : null)">
@@ -127,15 +138,18 @@ else
         <div class="article-body">
             @((MarkupString)_renderedBodyHtml)
         </div>
+
         <ArticleShareBar Lang="@Lang"
                          Title="@_edition.Title"
                          CanonicalUrl="@CanonicalUrl" />
-
     </article>
+
     <RelatedArticlesSection Lang="@Lang" Category="@_article.Category" CurrentArticleId="@_article.Id" />
 }
 
 @code {
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
     [Parameter] public string Lang { get; set; } = "en";
     [Parameter] public string Category { get; set; } = "world";
     [Parameter] public string Slug { get; set; } = string.Empty;
@@ -146,7 +160,6 @@ else
 
     private sealed record EditionOption(string Code, string Label, string Dir);
 
-     
     private static readonly EditionOption[] SupportedEditions =
     [
         new("en", "English", "ltr"),
@@ -164,7 +177,7 @@ else
         : string.Empty;
 
     private string GetEditionUrl(string langCode, string slug) =>
-        $"{Nav.BaseUri.TrimEnd('/')}/{langCode}/{_article!.Category}/{slug}";
+        $"{Nav.BaseUri.TrimEnd('/')}/{langCode}/{_article!.Category}/{Uri.EscapeDataString(slug)}";
 
     protected override async Task OnParametersSetAsync()
     {
@@ -172,11 +185,16 @@ else
         Lang = normalized is "en" or "fa" or "fa-latn" ? normalized : "en";
         _article = await Repo.GetBySlugAsync(Category, Lang, Slug);
 
-        if (_article is not null)
+        if (_article is null)
         {
-            _edition = _article.GetEditionOrFallback(Lang);
-            _renderedBodyHtml = Markdown.ToHtml(_edition.BodyMarkdown, SafeMarkdownPipeline);
+            if (HttpContext is not null)
+            {
+                HttpContext.Response.StatusCode = StatusCodes.Status404NotFound;
+            }
+            return;
         }
-    }
 
+        _edition = _article.GetEditionOrFallback(Lang);
+        _renderedBodyHtml = Markdown.ToHtml(_edition.BodyMarkdown, SafeMarkdownPipeline);
+    }
 }

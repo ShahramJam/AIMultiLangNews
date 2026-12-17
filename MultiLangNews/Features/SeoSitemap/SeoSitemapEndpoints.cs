@@ -1,10 +1,11 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.DependencyInjection;
-using MultiLangNews.Common.Data;
 using MultiLangNews.Common.Localization;
 using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Threading;
 using System.Xml.Linq;
@@ -32,12 +33,12 @@ public static class SeoSitemapEndpoints
 
         endpoints.MapGet("/sitemap.xml", async (
             HttpRequest req,
-            INewsRepository repo,
+            Container articlesContainer,
             CancellationToken ct) =>
         {
             var baseUrl = $"{req.Scheme}://{req.Host}";
-            XNamespace ns = "http://www.sitemaps.org/schemas/sitemap/0.9";
-            XNamespace xhtml = "http://www.w3.org/1999/xhtml";
+            XNamespace ns = "http://sitemaps.org";
+            XNamespace xhtml = "http://w3.org";
 
             var urlSet = new XElement(ns + "urlset",
                 new XAttribute(XNamespace.Xmlns + "xhtml", xhtml));
@@ -88,19 +89,41 @@ public static class SeoSitemapEndpoints
                 }
             }
 
-            // 3. Latest articles across all editions
-            var articles = await repo.GetLatestAsync(category: null, limit: 150, ct: ct);
+            // 3. Latest articles across all editions (lightweight slug projection only)
+            var query = new QueryDefinition("""
+                SELECT TOP 150
+                    c.category AS category,
+                    c.publishedAt AS publishedAt,
+                    {
+                        "en": c.editions["en"].slug,
+                        "fa": c.editions["fa"].slug,
+                        "fa-latn": c.editions["fa-latn"].slug
+                    } AS Slugs
+                FROM c
+                ORDER BY c.publishedAt DESC
+                """);
+
+            var articles = new List<SitemapArticleDto>(150);
+            using var iterator = articlesContainer.GetItemQueryIterator<SitemapArticleDto>(query);
+            while (iterator.HasMoreResults && !ct.IsCancellationRequested)
+            {
+                var page = await iterator.ReadNextAsync(ct);
+                articles.AddRange(page);
+            }
 
             foreach (var article in articles)
             {
+                if (article.Slugs is null)
+                    continue;
+
                 var lastMod = article.PublishedAt.ToString("yyyy-MM-ddTHH:mm:ssZ");
 
                 foreach (var lang in SupportedLangs)
                 {
-                    if (!article.Editions.TryGetValue(lang, out var edition))
+                    if (!article.Slugs.TryGetValue(lang, out var slug) || string.IsNullOrWhiteSpace(slug))
                         continue;
 
-                    var loc = $"{baseUrl}/{lang}/{article.Category}/{Uri.EscapeDataString(edition.Slug)}";
+                    var loc = $"{baseUrl}/{lang}/{article.Category}/{Uri.EscapeDataString(slug)}";
                     var urlEl = new XElement(ns + "url",
                         new XElement(ns + "loc", loc),
                         new XElement(ns + "lastmod", lastMod),
@@ -109,13 +132,13 @@ public static class SeoSitemapEndpoints
 
                     foreach (var altLang in SupportedLangs)
                     {
-                        if (!article.Editions.TryGetValue(altLang, out var altEdition))
+                        if (!article.Slugs.TryGetValue(altLang, out var altSlug) || string.IsNullOrWhiteSpace(altSlug))
                             continue;
 
                         urlEl.Add(new XElement(xhtml + "link",
                             new XAttribute("rel", "alternate"),
                             new XAttribute("hreflang", altLang),
-                            new XAttribute("href", $"{baseUrl}/{altLang}/{article.Category}/{Uri.EscapeDataString(altEdition.Slug)}")));
+                            new XAttribute("href", $"{baseUrl}/{altLang}/{article.Category}/{Uri.EscapeDataString(altSlug)}")));
                     }
 
                     urlSet.Add(urlEl);
@@ -129,4 +152,9 @@ public static class SeoSitemapEndpoints
 
         return endpoints;
     }
+
+    private sealed record SitemapArticleDto(
+        string Category,
+        DateTimeOffset PublishedAt,
+        Dictionary<string, string?>? Slugs);
 }

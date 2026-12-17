@@ -7,7 +7,6 @@ namespace MultiLangNews.Common.Data;
 
 public interface INewsRepository
 {
-    Task InitializeAsync(CancellationToken ct = default);
     Task<bool> ExistsBySourceHashAsync(string sourceUrlHash, CancellationToken ct = default);
     Task UpsertArticleAsync(NewsArticle article, CancellationToken ct = default);
     Task<IReadOnlyList<NewsArticle>> GetLatestAsync(string? category = null, int limit = 20, CancellationToken ct = default);

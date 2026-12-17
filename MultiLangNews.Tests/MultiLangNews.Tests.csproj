@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <Folder Include="Features\AiIngestion\" />
+    <Folder Include="TestHelpers\" />
   </ItemGroup>
 
 </Project>

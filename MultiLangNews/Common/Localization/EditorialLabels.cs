@@ -5,7 +5,7 @@ namespace MultiLangNews.Common.Localization;
 public static class EditorialLabels
 {
     public static readonly string[] Categories =
-        ["world", "politics", "science", "technology", "local", "health"];
+        ["world", "politics", "science", "technology",  "health"];
 
 
     public static string GetCategoryLabel(string lang, string category) => (lang.ToLowerInvariant(), category.ToLowerInvariant()) switch
@@ -14,21 +14,21 @@ public static class EditorialLabels
         ("fa", "politics") => "سیاست",
         ("fa", "science") => "علم",
         ("fa", "technology") => "فناوری",
-        ("fa", "local") => "محلی",
+       
         ("fa", "health") => "سلامت",
 
         ("fa-latn", "world") => "Jahân",
         ("fa-latn", "politics") => "Siyâsat",
         ("fa-latn", "science") => "Elm",
         ("fa-latn", "technology") => "Fanâvari",
-        ("fa-latn", "local") => "Mahalli",
+      
         ("fa-latn", "health") => "Salâmat",
 
         (_, "world") => "World",
         (_, "politics") => "Politics",
         (_, "science") => "Science",
         (_, "technology") => "Technology",
-        (_, "local") => "Local",
+        
         (_, "health") => "Health",
         _ => category
     };

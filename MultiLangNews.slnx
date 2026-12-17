@@ -1,5 +1,5 @@
 <Solution>
-  <Folder Name="/API/">
+  <Folder Name="/src/">
     <Project Path="MultiLangNews/MultiLangNews.csproj" />
   </Folder>
   <Folder Name="/Tests/">

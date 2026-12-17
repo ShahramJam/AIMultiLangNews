@@ -1,5 +1,6 @@
 @using System
-@using System.Net
+@using System.Text.Encodings.Web
+@using Microsoft.AspNetCore.Components
 
 <aside class="share-bar" aria-label="Share this article">
     <span class="share-label">@ShareHeading</span>
@@ -68,7 +69,7 @@
     private string TelegramUrl => "https://t." + $"me/share/url?url={EncodedUrl}&text={EncodedTitle}";
     private string XUrl => "https://x." + $"com/intent/tweet?url={EncodedUrl}&text={EncodedTitle}";
 
-    private string JsSafeUrl => CanonicalUrl.Replace("'", "\'");
-    private string JsSafeCopyLabel => CopyLabel.Replace("'", "\'");
-    private string JsSafeCopiedLabel => CopiedLabel.Replace("'", "\'");
+    private string JsSafeUrl => JavaScriptEncoder.Default.Encode(CanonicalUrl);
+    private string JsSafeCopyLabel => JavaScriptEncoder.Default.Encode(CopyLabel);
+    private string JsSafeCopiedLabel => JavaScriptEncoder.Default.Encode(CopiedLabel);
 }

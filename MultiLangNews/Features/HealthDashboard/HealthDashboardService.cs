@@ -1,7 +1,5 @@
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using MultiLangNews.Common.Data;
 using MultiLangNews.Common.Localization;
 using System;
 using System.Collections.Generic;
@@ -12,43 +10,56 @@ using System.Threading.Tasks;
 
 namespace MultiLangNews.Features.HealthDashboard;
 
-public sealed class HealthDashboardService(
-    INewsRepository repo,
-    IConfiguration config,
-    IServiceProvider serviceProvider)
+public sealed class HealthDashboardService(Container articlesContainer, IConfiguration config)
 {
     public async Task<SystemHealthSnapshot> GetSnapshotAsync(CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        var isCosmos = serviceProvider.GetService<CosmosClient>() is not null;
-        var storageMode = isCosmos ? "Azure Cosmos DB" : "In-Memory Fallback";
 
         var apiKey = config["Gemini:ApiKey"];
-        var geminiModel = config["Gemini:Model"] ?? "gemini-2.5-flash";
+        var geminiModel = config["Gemini:Model"] ?? "gemini-3.5-flash-lite";
         var syncIntervalMinutes = config.GetValue("Gemini:IntervalMinutes", 30);
         var configuredFeedCount = config.GetSection("NewsFeeds").GetChildren().Count();
 
         try
         {
-            var latest = await repo.GetLatestAsync(category: null, limit: 200, ct: ct);
+            var query = new QueryDefinition(
+                "SELECT c.category AS category, COUNT(1) AS count, MAX(c.publishedAt) AS latestPublishedAt FROM c GROUP BY c.category");
+
+            var rows = new List<CategoryAggregateRow>();
+            using var iterator = articlesContainer.GetItemQueryIterator<CategoryAggregateRow>(query);
+
+            while (iterator.HasMoreResults)
+            {
+                var page = await iterator.ReadNextAsync(ct);
+                rows.AddRange(page);
+            }
+
             sw.Stop();
+
+            var rowLookup = rows.ToDictionary(
+                r => r.Category ?? string.Empty,
+                StringComparer.OrdinalIgnoreCase);
 
             var counts = EditorialLabels.Categories
                 .Select(cat => new CategoryCount(
                     cat,
-                    latest.Count(a => a.Category.Equals(cat, StringComparison.OrdinalIgnoreCase))))
+                    rowLookup.TryGetValue(cat, out var match) ? match.Count : 0))
                 .ToList();
 
-            var latestPublishedAt = latest.Count > 0
-                ? latest.Max(a => a.PublishedAt)
-                : (DateTimeOffset?)null;
+            var totalArticles = rows.Sum(r => r.Count);
+            var latestPublishedAt = rows
+                .Where(r => r.LatestPublishedAt.HasValue)
+                .Select(r => r.LatestPublishedAt!.Value)
+                .DefaultIfEmpty()
+                .Max();
 
             return new SystemHealthSnapshot(
                 IsHealthy: true,
-                StorageMode: storageMode,
+                StorageMode: "Azure Cosmos DB",
                 QueryLatencyMs: sw.ElapsedMilliseconds,
-                TotalArticles: latest.Count,
-                LatestArticlePublishedAt: latestPublishedAt,
+                TotalArticles: totalArticles,
+                LatestArticlePublishedAt: totalArticles > 0 ? latestPublishedAt : null,
                 IsGeminiConfigured: !string.IsNullOrWhiteSpace(apiKey),
                 GeminiModel: geminiModel,
                 ConfiguredFeedCount: configuredFeedCount,
@@ -61,7 +72,7 @@ public sealed class HealthDashboardService(
             sw.Stop();
             return new SystemHealthSnapshot(
                 IsHealthy: false,
-                StorageMode: storageMode,
+                StorageMode: "Azure Cosmos DB",
                 QueryLatencyMs: sw.ElapsedMilliseconds,
                 TotalArticles: 0,
                 LatestArticlePublishedAt: null,
@@ -73,6 +84,11 @@ public sealed class HealthDashboardService(
                 ErrorMessage: ex.Message);
         }
     }
+
+    private sealed record CategoryAggregateRow(
+        string? Category,
+        int Count,
+        DateTimeOffset? LatestPublishedAt);
 }
 
 public sealed record CategoryCount(string Category, int Count);

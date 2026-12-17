@@ -1,12 +1,15 @@
-﻿@page "/{lang}"
+@page "/{lang}"
 @page "/{lang}/{category}"
 @attribute [OutputCache(PolicyName = "NewsEdition")]
+@using System
+@using System.Collections.Generic
+@using System.Linq
+@using System.Threading.Tasks
+@using Microsoft.AspNetCore.Components
 @using Microsoft.AspNetCore.OutputCaching
-@using MultiLangNews.Common.Data
-@using MultiLangNews.Common.Models
 @using MultiLangNews.Common.Localization
 @using MultiLangNews.Features.CategoryPagination
-@inject INewsRepository Repo
+@inject FrontPageService FrontPageSvc
 
 <PageTitle>@PageTitleText</PageTitle>
 
@@ -22,13 +25,12 @@
             })
         </h2>
     </div>
-     
-  
 }
 else
 {
     var lead = _articles[0];
     var leadEdition = lead.GetEditionOrFallback(Lang);
+    var leadSlug = Uri.EscapeDataString(leadEdition.Slug ?? lead.Id);
     var secondary = _articles.Skip(1).Take(3).ToList();
     var textOnly = _articles.Skip(4).Take(6).ToList();
 
@@ -36,7 +38,7 @@ else
     <section class="hero-grid">
         <!-- Main Lead Story -->
         <article class="lead-card">
-            <a href="/@Lang/@lead.Category/@leadEdition.Slug" class="card-link">
+            <a href="/@Lang/@lead.Category/@leadSlug" class="card-link">
                 @if (!string.IsNullOrWhiteSpace(lead.ImageUrl))
                 {
                     <div class="aspect-16-9">
@@ -58,8 +60,9 @@ else
             @foreach (var item in secondary)
             {
                 var ed = item.GetEditionOrFallback(Lang);
+                var encodedSlug = Uri.EscapeDataString(ed.Slug ?? item.Id);
                 <article class="secondary-card">
-                    <a href="/@Lang/@item.Category/@ed.Slug" class="card-link">
+                    <a href="/@Lang/@item.Category/@encodedSlug" class="card-link">
                         @if (!string.IsNullOrWhiteSpace(item.ImageUrl))
                         {
                             <div class="aspect-16-9">
@@ -77,12 +80,11 @@ else
             }
         </div>
 
-        <!-- Text-Only Fast-Scan Headlines (Zero extra image bandwidth) -->
+        <!-- Text-Only Fast-Scan Headlines -->
         <aside class="headlines-rail">
             <h3 class="rail-heading">
                 @(Lang switch
                 {
-                    "sv" => "Senaste nytt",
                     "fa" => "آخرین خبرها",
                     "fa-latn" => "Âxarin xabarhâ",
                     _ => "Latest Headlines"
@@ -92,8 +94,9 @@ else
                 @foreach (var item in textOnly)
                 {
                     var ed = item.GetEditionOrFallback(Lang);
+                    var encodedSlug = Uri.EscapeDataString(ed.Slug ?? item.Id);
                     <li class="headline-item">
-                        <a href="/@Lang/@item.Category/@ed.Slug">
+                        <a href="/@Lang/@item.Category/@encodedSlug">
                             <span class="headline-text">@ed.Title</span>
                             <span class="meta-time">@EditorialLabels.FormatRelativeTime(Lang, item.PublishedAt)</span>
                         </a>
@@ -114,7 +117,6 @@ else
                 <section class="topic-band">
                     <div class="band-header">
                         <h2>@EditorialLabels.GetCategoryLabel(Lang, cat)</h2>
-                     
                         <a href="/@Lang/@cat" class="see-all">
                             @(Lang switch
                             {
@@ -123,14 +125,14 @@ else
                                 _ => "See all"
                             })
                         </a>
-
                     </div>
                     <div class="topic-grid">
                         @foreach (var item in catArticles)
                         {
                             var ed = item.GetEditionOrFallback(Lang);
+                            var encodedSlug = Uri.EscapeDataString(ed.Slug ?? item.Id);
                             <article class="topic-card">
-                                <a href="/@Lang/@item.Category/@ed.Slug" class="card-link">
+                                <a href="/@Lang/@item.Category/@encodedSlug" class="card-link">
                                     @if (!string.IsNullOrWhiteSpace(item.ImageUrl))
                                     {
                                         <div class="aspect-16-9">
@@ -151,19 +153,18 @@ else
     {
         <CategoryArchiveSection Lang="@Lang" Category="@Category" ContinuationToken="@ContinuationToken" />
     }
-
 }
 
 @code {
     [Parameter] public string Lang { get; set; } = "en";
     [Parameter] public string? Category { get; set; }
     [SupplyParameterFromQuery(Name = "token")] public string? ContinuationToken { get; set; }
-    private IReadOnlyList<NewsArticle> _articles = [];
+
+    private IReadOnlyList<FrontPageArticleDto> _articles = [];
 
     private string PageTitleText => string.IsNullOrWhiteSpace(Category)
         ? (Lang switch
         {
-            "sv" => "Nyheter — Senaste nytt",
             "fa" => "اخبار — تازه‌ترین خبرها",
             "fa-latn" => "Axbâr — Tâzetarin xabarhâ",
             _ => "News — Breaking & World News"
@@ -173,8 +174,7 @@ else
     protected override async Task OnParametersSetAsync()
     {
         var normalized = Lang.ToLowerInvariant();
-        Lang = normalized is "en" or "sv" or "fa" or "fa-latn" ? normalized : "en";
-        _articles = await Repo.GetLatestAsync(Category, limit: 30);
+        Lang = normalized is "en" or "fa" or "fa-latn" ? normalized : "en";
+        _articles = await FrontPageSvc.GetLatestHeadlinesAsync(Category, limit: 30);
     }
-
 }

@@ -1,14 +1,12 @@
-using MultiLangNews.Common.Data;
+using Microsoft.Azure.Cosmos;
 using MultiLangNews.Common.Models;
-using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace MultiLangNews.Features.RelatedArticles;
 
-public sealed class RelatedArticlesService(INewsRepository repo)
+public sealed class RelatedArticlesService(Container articlesContainer)
 {
     public async Task<IReadOnlyList<NewsArticle>> GetRelatedAsync(
         string category,
@@ -19,11 +17,28 @@ public sealed class RelatedArticlesService(INewsRepository repo)
         if (string.IsNullOrWhiteSpace(category))
             return [];
 
-        var recentInCategory = await repo.GetLatestAsync(category.ToLowerInvariant(), limit: count + 2, ct: ct);
+        var normalizedCat = category.Trim().ToLowerInvariant();
+        var query = new QueryDefinition(
+            "SELECT TOP @count * FROM c WHERE c.category = @category AND c.id != @excludeId ORDER BY c.publishedAt DESC")
+            .WithParameter("@count", count)
+            .WithParameter("@category", normalizedCat)
+            .WithParameter("@excludeId", excludeArticleId);
 
-        return recentInCategory
-            .Where(a => !string.Equals(a.Id, excludeArticleId, StringComparison.OrdinalIgnoreCase))
-            .Take(count)
-            .ToList();
+        var options = new QueryRequestOptions
+        {
+            PartitionKey = new PartitionKey(normalizedCat),
+            MaxItemCount = count
+        };
+
+        var results = new List<NewsArticle>(count);
+        using var iterator = articlesContainer.GetItemQueryIterator<NewsArticle>(query, requestOptions: options);
+        while (iterator.HasMoreResults && !ct.IsCancellationRequested)
+        {
+            var page = await iterator.ReadNextAsync(ct);
+            results.AddRange(page);
+        }
+
+        return results;
     }
 }
+

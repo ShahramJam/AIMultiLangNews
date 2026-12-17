@@ -21,8 +21,9 @@
             @foreach (var item in _items)
             {
                 var ed = item.GetEditionOrFallback(Lang);
+                var encodedSlug = Uri.EscapeDataString(ed.Slug);
                 <article class="archive-card">
-                    <a href="/@Lang/@item.Category/@ed.Slug" class="card-link">
+                    <a href="/@Lang/@item.Category/@encodedSlug" class="card-link">
                         @if (!string.IsNullOrWhiteSpace(item.ImageUrl))
                         {
                             <div class="aspect-16-9">

@@ -9,9 +9,8 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.OutputCaching;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using MultiLangNews.Common.Data;
 using MultiLangNews.Common.Models;
 using MultiLangNews.Features.AiIngestion;
@@ -29,22 +28,34 @@ public sealed class GeminiNewsWorkerTests
         var repo = new InMemoryTestNewsRepository();
         var cacheStore = new SpyOutputCacheStore();
 
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Gemini:ApiKey"] = "test-api-key",
-                ["Gemini:Model"] = "gemini-2.5-flash",
-                ["NewsFeeds:0:Category"] = "world",
-                ["NewsFeeds:0:SourceName"] = "Test Wire",
-                ["NewsFeeds:0:Url"] = "https://feed.test"
-            })
-            .Build();
+        var options = Options.Create(new GeminiIngestionOptions
+        {
+            ApiKey = "test-api-key",
+            Model = "gemini-3.8-flash",
+            FallbackModels = ["gemini-3.6-flash", "gemini-4-hydrogen", "gemini-3.5-flash-lite"]
+        });
+
+        var feedOptions = Options.Create(new List<FeedSource>
+        {
+            new("world", "Test Wire", "https://feed.test")
+        });
+
+        var feedReader = new RssFeedReader(
+            httpFactory,
+            NullLogger<RssFeedReader>.Instance);
+
+        var editorialClient = new GeminiEditorialClient(
+            httpFactory,
+            options,
+            NullLogger<GeminiEditorialClient>.Instance);
 
         var worker = new GeminiNewsWorker(
-            httpFactory,
+            feedReader,
+            editorialClient,
             repo,
             cacheStore,
-            config,
+            options,
+            feedOptions,
             NullLogger<GeminiNewsWorker>.Instance);
 
         await worker.TriggerSyncAsync(TestContext.Current.CancellationToken);
@@ -93,7 +104,7 @@ public sealed class GeminiNewsWorkerTests
                 });
             }
 
-            if (host.Contains("googleapis.com", StringComparison.OrdinalIgnoreCase))
+            if (host.Contains("gemini.test", StringComparison.OrdinalIgnoreCase))
             {
                 _geminiCalls++;
                 var innerJson = _geminiCalls == 1
@@ -148,14 +159,15 @@ public sealed class GeminiNewsWorkerTests
 
     private sealed class SingleHandlerHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
     {
-        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false)
+        {
+            BaseAddress = new Uri("https://gemini.test/v1beta/")
+        };
     }
 
     private sealed class InMemoryTestNewsRepository : INewsRepository
     {
         public List<NewsArticle> SavedArticles { get; } = [];
-
-        public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
 
         public Task<bool> ExistsBySourceHashAsync(string sourceUrlHash, CancellationToken ct = default) =>
             Task.FromResult(SavedArticles.Any(a => a.SourceUrlHash == sourceUrlHash));

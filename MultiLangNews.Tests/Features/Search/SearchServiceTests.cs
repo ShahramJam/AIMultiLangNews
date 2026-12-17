@@ -1,68 +1,90 @@
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using MultiLangNews.Common.Data;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.Azure.Cosmos;
 using MultiLangNews.Common.Models;
 using MultiLangNews.Features.Search;
+using MultiLangNews.Tests.TestHelpers;
+using Xunit;
 
 namespace MultiLangNews.Tests.Features.Search;
 
 public sealed class SearchServiceTests
 {
-    private static SearchService CreateService(FakeNewsRepository repo)
-    {
-        var config = new ConfigurationBuilder().Build();
-        var serviceProvider = new ServiceCollection().BuildServiceProvider();
-        return new SearchService(repo, serviceProvider, config);
-    }
-
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
     public async Task SearchAsync_ReturnsEmpty_WhenQueryIsBlank(string query)
     {
-        var repo = new FakeNewsRepository(SeedArticles());
-        var sut = CreateService(repo);
+        var container = CreateSearchContainer(SeedArticles());
+        var sut = new SearchService(container);
 
         var results = await sut.SearchAsync("en", query, ct: TestContext.Current.CancellationToken);
 
         Assert.Empty(results);
+        Assert.Null(container.LastQuery);
     }
 
     [Fact]
     public async Task SearchAsync_MatchesEnglishTitle_CaseInsensitively()
     {
-        var repo = new FakeNewsRepository(SeedArticles());
-        var sut = CreateService(repo);
+        var container = CreateSearchContainer(SeedArticles());
+        var sut = new SearchService(container);
 
         var results = await sut.SearchAsync("en", "stockholm", ct: TestContext.Current.CancellationToken);
 
         var match = Assert.Single(results);
         Assert.Equal("local", match.Category);
+        Assert.Contains("c.editions[\"en\"].title", container.LastQuery!.QueryText);
     }
 
     [Fact]
     public async Task SearchAsync_MatchesPersianSummary_AndFiltersByCategory()
     {
-        var repo = new FakeNewsRepository(SeedArticles());
-        var sut = CreateService(repo);
+        var container = CreateSearchContainer(SeedArticles());
+        var sut = new SearchService(container);
 
         var results = await sut.SearchAsync("fa", "هوش مصنوعی", category: "technology", ct: TestContext.Current.CancellationToken);
 
         var match = Assert.Single(results);
         Assert.Equal("technology", match.Category);
+        Assert.Equal("technology", container.LastRequestOptions?.PartitionKey?.ToString().Trim('[', ']', '"'));
+        Assert.Contains("c.editions[\"fa\"].summary", container.LastQuery!.QueryText);
     }
 
     [Fact]
     public async Task SearchAsync_MatchesUniPersEdition_InFaLatn()
     {
-        var repo = new FakeNewsRepository(SeedArticles());
-        var sut = CreateService(repo);
+        var container = CreateSearchContainer(SeedArticles());
+        var sut = new SearchService(container);
 
         var results = await sut.SearchAsync("fa-latn", "estokholm", ct: TestContext.Current.CancellationToken);
 
         var match = Assert.Single(results);
         Assert.Equal("local", match.Category);
+        Assert.Contains("c.editions[\"fa-latn\"].title", container.LastQuery!.QueryText);
     }
+
+    private static FakeArticlesContainer<NewsArticle> CreateSearchContainer(IReadOnlyList<NewsArticle> items) =>
+        new((queryDefinition, _) =>
+        {
+            var parameters = queryDefinition.GetQueryParameters()
+                .ToDictionary(p => p.Name, p => p.Value?.ToString() ?? string.Empty);
+
+            var term = parameters.GetValueOrDefault("@term", string.Empty);
+            var category = parameters.GetValueOrDefault("@category", string.Empty);
+            var lang = queryDefinition.QueryText.Contains("[\"fa-latn\"]") ? "fa-latn"
+                : queryDefinition.QueryText.Contains("[\"fa\"]") ? "fa"
+                : "en";
+
+            return items
+                .Where(a => string.IsNullOrEmpty(category) || a.Category.Equals(category, StringComparison.OrdinalIgnoreCase))
+                .Where(a =>
+                    a.Editions.TryGetValue(lang, out var ed) &&
+                    (ed.Title.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                     ed.Summary.Contains(term, StringComparison.OrdinalIgnoreCase)));
+        });
 
     private static List<NewsArticle> SeedArticles() =>
     [
@@ -95,27 +117,4 @@ public sealed class SearchServiceTests
             }
         }
     ];
-
-    private sealed class FakeNewsRepository(IReadOnlyList<NewsArticle> items) : INewsRepository
-    {
-        public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
-
-        public Task<bool> ExistsBySourceHashAsync(string sourceUrlHash, CancellationToken ct = default) =>
-            Task.FromResult(items.Any(a => a.SourceUrlHash == sourceUrlHash));
-
-        public Task UpsertArticleAsync(NewsArticle article, CancellationToken ct = default) => Task.CompletedTask;
-
-        public Task<IReadOnlyList<NewsArticle>> GetLatestAsync(string? category = null, int limit = 20, CancellationToken ct = default)
-        {
-            IEnumerable<NewsArticle> query = items;
-            if (!string.IsNullOrWhiteSpace(category))
-            {
-                query = query.Where(a => a.Category.Equals(category, StringComparison.OrdinalIgnoreCase));
-            }
-            return Task.FromResult<IReadOnlyList<NewsArticle>>([.. query.Take(limit)]);
-        }
-
-        public Task<NewsArticle?> GetBySlugAsync(string category, string lang, string slug, CancellationToken ct = default) =>
-            Task.FromResult<NewsArticle?>(null);
-    }
 }

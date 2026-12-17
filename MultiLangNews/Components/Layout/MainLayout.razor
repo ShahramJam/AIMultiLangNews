@@ -1,15 +1,10 @@
-﻿@inherits LayoutComponentBase
+@inherits LayoutComponentBase
 @using System
 @using System.Linq
-@using System.Threading.Tasks
 @using Microsoft.AspNetCore.Components
-@using Microsoft.AspNetCore.Hosting
-@using Microsoft.Extensions.Hosting
 @using MultiLangNews.Common.Localization
 @using MultiLangNews.Features.AiIngestion
 @inject NavigationManager Nav
-@inject IWebHostEnvironment Env
-@inject GeminiNewsWorker NewsWorker
 
 @{
     var currentLang = GetCurrentLang();
@@ -35,15 +30,7 @@
                 <a href="/fa-latn" class="@(currentLang == "fa-latn" ? "active" : "")" dir="ltr">Pârsi (UniPers)</a>
             </nav>
 
-            @if (Env.IsDevelopment())
-            {
-                <form method="post" @onsubmit="HandleManualSyncAsync" @formname="sync-news-form" style="margin-inline-start: auto;">
-                    <AntiforgeryToken />
-                    <button type="submit" class="sync-btn" disabled="@_isSyncing">
-                        @(_isSyncing ? "Syncing AI..." : "↻ Sync AI Now")
-                    </button>
-                </form>
-            }
+            <DevSyncButton />
         </div>
     </div>
 
@@ -80,7 +67,6 @@
                         _ => "🔍 Search"
                     })
                 </a>
-
             </nav>
         </div>
     </header>
@@ -100,22 +86,6 @@
 </div>
 
 @code {
-    private bool _isSyncing;
-
-    private async Task HandleManualSyncAsync()
-    {
-        _isSyncing = true;
-        try
-        {
-            await NewsWorker.TriggerSyncAsync();
-            Nav.NavigateTo(Nav.Uri, forceLoad: true);
-        }
-        finally
-        {
-            _isSyncing = false;
-        }
-    }
-
     private string GetCurrentLang()
     {
         var relative = Nav.ToBaseRelativePath(Nav.Uri);
