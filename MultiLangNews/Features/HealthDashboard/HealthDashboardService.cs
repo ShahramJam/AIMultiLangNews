@@ -1,23 +1,25 @@
-using Microsoft.Azure.Cosmos;
-using Microsoft.Extensions.Configuration;
-using MultiLangNews.Common.Localization;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Azure.Cosmos;
+using Microsoft.Extensions.Configuration;
+using MultiLangNews.Common.Localization;
 
 namespace MultiLangNews.Features.HealthDashboard;
 
-public sealed class HealthDashboardService(Container articlesContainer, IConfiguration config)
+public sealed class HealthDashboardService(
+    Container articlesContainer,
+    IConfiguration config)
 {
     public async Task<SystemHealthSnapshot> GetSnapshotAsync(CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
 
         var apiKey = config["Gemini:ApiKey"];
-        var geminiModel = config["Gemini:Model"] ?? "gemini-3.5-flash-lite";
+        var geminiModel = config["Gemini:Model"] ?? "gemini-3.6-flash";
         var syncIntervalMinutes = config.GetValue("Gemini:IntervalMinutes", 30);
         var configuredFeedCount = config.GetSection("NewsFeeds").GetChildren().Count();
 
@@ -37,14 +39,15 @@ public sealed class HealthDashboardService(Container articlesContainer, IConfigu
 
             sw.Stop();
 
-            var rowLookup = rows.ToDictionary(
-                r => r.Category ?? string.Empty,
-                StringComparer.OrdinalIgnoreCase);
+            var rowLookup = rows
+                .Where(r => !string.IsNullOrWhiteSpace(r.Category))
+                .GroupBy(r => r.Category!.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Sum(x => x.Count), StringComparer.OrdinalIgnoreCase);
 
             var counts = EditorialLabels.Categories
                 .Select(cat => new CategoryCount(
                     cat,
-                    rowLookup.TryGetValue(cat, out var match) ? match.Count : 0))
+                    rowLookup.TryGetValue(cat, out var count) ? count : 0))
                 .ToList();
 
             var totalArticles = rows.Sum(r => r.Count);
@@ -85,7 +88,7 @@ public sealed class HealthDashboardService(Container articlesContainer, IConfigu
         }
     }
 
-    private sealed record CategoryAggregateRow(
+    internal sealed record CategoryAggregateRow(
         string? Category,
         int Count,
         DateTimeOffset? LatestPublishedAt);
